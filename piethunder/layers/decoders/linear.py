@@ -54,18 +54,36 @@ class LinearDecoder(nn.Module):
 
         return loss
 
+    def logits_to_preds(self, logits, lengths):
+        """
+
+        :param logits: torch.tensor output of self.forward() (batch x seq_len x vocab)?  # TODO Check shape
+        :param lengths: torch.tensor(batch,): length of each sequence of the batch (to ignore padding)
+        :return:
+        """
+        # Compute softmax
+        probs = F.softmax(logits, dim=-1)
+
+        # Get max and argmax values
+        probs, preds = torch.max(probs.transpose(0, 1), dim=-1)
+
+        # Decode and strip padding
+        output_probs, output_preds = [], []
+        for idx, length in enumerate(lengths.tolist()):
+            pred_stripped = preds[idx, :length]  # [1, 2, 1, 1, 3, PAD_idx, PAD_idx, PAD_idx] -> [1, 2, 1, 1, 3]
+            pred_decoded = self.label_encoder.inverse_transform(pred_stripped)
+            output_preds.append(pred_decoded)
+            output_probs.append(pred_stripped.tolist())
+
+        return output_preds, output_probs
+
     def predict(self, enc_outs, lengths):
         """
         Parameters
         ==========
-        enc_outs : torch.tensor(seq_len x batch x hidden_size)
+        enc_outs : torch.tensor(seq_len x batch x hidden_size): output logits of the previous layer
+        lengths: torch.tensor(batch,): length of each sequence of the batch (to ignore padding)
         """
-        probs = F.softmax(self.decoder(enc_outs), dim=-1)
-        probs, preds = torch.max(probs.transpose(0, 1), dim=-1)
-        output_probs, output_preds = [], []
-        for idx, length in enumerate(lengths.tolist()):
-            output_preds.append(
-                self.label_encoder.inverse_transform(preds[idx])[:length])
-            output_probs.append(probs[idx].tolist())
-
+        logits = self(enc_outs)
+        output_preds, output_probs = self.logits_to_preds(logits, lengths)
         return output_preds, output_probs
