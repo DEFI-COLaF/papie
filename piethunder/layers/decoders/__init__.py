@@ -1,1 +1,1 @@
-from linear import LinearDecoder
+from .linear import LinearDecoder

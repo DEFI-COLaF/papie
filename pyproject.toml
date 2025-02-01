@@ -11,7 +11,7 @@ dependencies = [
   "torch>=2.5.0, <2.6.0",
   "pytorch_optimizer>=3.3.4, <3.4.0"
 ]
-requires-python = "= 3.10"
+requires-python = ">=3.10"
 authors = [
   {name = "Oriane Nédey", email = "oriane.nedey@inria.fr"},
 ]
@@ -20,8 +20,8 @@ maintainers = [
 ]
 description = "Experimental repository for sequence labeling tasks, porting PIE main features to Pytorch Lightning"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICEN[CS]E.*"]
+#license = "MIT"
+#license-files = ["LICEN[CS]E.*"]
 keywords = ["pie", "machine learning", "tagging", "pos", "morphology", "lemmatization", "pytorch-lightning"]
 classifiers = [
   "Development Status :: 1 - Planning",
@@ -33,3 +33,6 @@ classifiers = [
 
 [project.scripts]
 piethunder = "piethunder:piethunder"
+
+[tool.setuptools]
+packages = ["piethunder"]

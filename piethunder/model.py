@@ -1,4 +1,5 @@
 from copy import deepcopy
+from typing import List
 
 import lightning as L
 from torchmetrics.classification import Accuracy
@@ -8,8 +9,10 @@ import torch.nn.functional as F
 from torch import nn
 import pytorch_optimizer
 
+from piethunder.data.label_encoder import MultiLabelEncoder
 from piethunder.utils.constants import UNK
 from piethunder.utils import torch_utils
+from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
 from piethunder.layers.decoders import LinearDecoder
@@ -256,24 +259,21 @@ class PIEModel(nn.Module):
 class PieThunder(L.LightningModule):
     def __init__(
             self,
-            label_encoder,
-            tasks: dict,  # {task['name']: task for task in tasks}
+            multilabelencoder: MultiLabelEncoder,
+            tasks: List[Task],
             include_lm: bool,
             model_config: dict,
             task_scheduler_config: dict,
             optimizer_config: dict,
-            lr_scheduler_config: dict,
-            known_tokens: list,
-            ambiguous_tokens: list,
-            known_targets: list = None
+            lr_scheduler_config: dict
     ):
         super().__init__()
-        self.label_encoder = label_encoder
+        self.multilabelencoder = multilabelencoder
         self.tasks = tasks
         self.include_lm = include_lm
 
         self.model = PIEModel(
-            label_encoder=label_encoder,
+            label_encoder=multilabelencoder,
             tasks=tasks,
             **model_config
         )
@@ -285,9 +285,9 @@ class PieThunder(L.LightningModule):
         self.lr_scheduler_config = lr_scheduler_config
 
         # Setup evaluation metrics
-        self.known_tokens = known_tokens
-        self.ambiguous_tokens = ambiguous_tokens
-        self.known_targets = known_targets
+        # self.known_tokens = known_tokens  # TODO Retrieve them from the multilabelencoder
+        # self.ambiguous_tokens = ambiguous_tokens
+        # self.known_targets = known_targets
 
         self.accuracy_all = {}
         self.accuracy_known = {}
@@ -295,13 +295,13 @@ class PieThunder(L.LightningModule):
         self.accuracy_amb = {}
         self.accuracy_unk_targets = {}
         if self.include_lm:
-            num_classes = len(self.label_encoder.word)
+            num_classes = len(self.multilabelencoder.word)
             self.accuracy_all["lm_fwd"] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_all["lm_bwd"] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_known["lm_fwd"] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_known["lm_bwd"] = Accuracy(task="multiclass", num_classes=num_classes)
         for task_name, task in self.tasks.items():
-            num_classes = len(self.label_encoder.tasks[task])
+            num_classes = len(self.multilabelencoder.tasks[task])
             self.accuracy_all[task] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_known[task] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_unk[task] = Accuracy(task="multiclass", num_classes=num_classes)
@@ -361,8 +361,8 @@ class PieThunder(L.LightningModule):
             # target_words = batch[0][0]  # TODO Improve/Change with dataloader
             target_words = batch["raw_words"]
             # Mark word targets with indexes to ignore (PAD and UNK)
-            index_pad = self.label_encoder.word.get_pad()
-            index_unk = self.label_encoder.word.table[UNK]
+            index_pad = self.multilabelencoder.word.get_pad()
+            index_unk = self.multilabelencoder.word.table[UNK]
             ignore_indexes = torch.tensor([index_pad, index_unk]).to(target_words.device)
             target_words = torch.where(
                 torch.isin(target_words, ignore_indexes),
@@ -391,12 +391,12 @@ class PieThunder(L.LightningModule):
         trues = {}
         for task in preds.keys():
             if task in ["lm_fwd", "lm_bwd"]:
-                le = self.label_encoder.word
+                le = self.multilabelencoder.word
                 # Flatten targets + Filter out sentences with only 1 word
                 trues[task] = [w for seq in inputs["raw_words"] for w in seq
                                if len(seq) > 1]
             else:
-                le = self.label_encoder.tasks[task]
+                le = self.multilabelencoder.tasks[task]
                 # Flatten targets
                 trues[task] = [label for seq in inputs["raw_tasks"] for label in seq[task]]
             # Run preprocessing functions
@@ -411,10 +411,13 @@ class PieThunder(L.LightningModule):
             # subsets
             if task in self.accuracy_unk:
                 # Split preds and trues into known/unk/amb/unk_trg
-                known_targets = self.known_targets if task['level'].lower() == 'char' else None
+                known_targets = self.multilabelencoder.known_targets.get(task, None)
+                # known_targets = self.known_targets if task['level'].lower() == 'char' else None
                 subsets = metrics.split_known_unk_amb(
                     preds[task], trues[task], tokens,
-                    self.known_tokens, self.ambiguous_tokens, known_targets
+                    self.multilabelencoder.known_tokens,
+                    self.multilabelencoder.ambiguous_tokens,
+                    known_targets
                 )
                 if known_targets:
                     subset_known, subset_unk, subset_amb, subset_unk_trg = subsets

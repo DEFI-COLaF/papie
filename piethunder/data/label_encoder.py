@@ -3,10 +3,12 @@
 import json
 import logging
 import functools
+import os
 import tarfile
 import warnings
 from collections import Counter, defaultdict
 from copy import deepcopy
+from inspect import signature
 from typing import Dict, List, Union, Tuple, Any
 
 import yaml
@@ -16,7 +18,9 @@ except ImportError:
     from yaml import Loader, Dumper
 
 from piethunder.data import preprocessing
+from piethunder.data.dataset import ext_to_reader_class
 from piethunder.utils import constants
+from piethunder.utils.task import Task
 
 logger = logging.getLogger(__name__)
 
@@ -433,21 +437,47 @@ class MultiLabelEncoder(object):
     Complex Label encoder for all tasks.
     """
 
-    def __init__(self, word_max_size=None, word_min_freq=1, word_lower=False,
-                 char_max_size=None, char_min_freq=None, char_lower=False,
-                 char_eos=True, char_bos=True, utfnorm=False, utfnorm_type='NFKD',
-                 drop_diacritics=False, noise_strategies=None):
-        self.word = LabelEncoder(max_size=word_max_size, min_freq=word_min_freq,
-                                 lower=word_lower, utfnorm=utfnorm,
-                                 utfnorm_type=utfnorm_type,
-                                 drop_diacritics=drop_diacritics, name='word')
-        self.char = LabelEncoder(max_size=char_max_size, min_freq=char_min_freq,
-                                 level='char', lower=char_lower, name='char',
-                                 eos=char_eos, bos=char_bos, utfnorm_type=utfnorm_type,
-                                 utfnorm=utfnorm, drop_diacritics=drop_diacritics)
+    def __init__(
+            self,
+            tasks: List[Task],
+            word_max_size=None,
+            word_min_freq=1,
+            word_lower=False,
+            char_max_size=None,
+            char_min_freq=None,
+            char_lower=False,
+            char_eos=True,
+            char_bos=True,
+            **sublekwargs
+    ):
+        self.word = LabelEncoder(
+            name='word',
+            max_size=word_max_size,
+            min_freq=word_min_freq,
+            lower=word_lower,
+            **sublekwargs
+        )
+        self.char = LabelEncoder(
+            name='char',
+            level='char',
+            max_size=char_max_size,
+            min_freq=char_min_freq,
+            lower=char_lower,
+            eos=char_eos,
+            bos=char_bos,
+            **sublekwargs
+        )
+
         self.tasks = {}
+        if tasks:
+            self.set_tasks(tasks)
+
         self.nsents = None
-        self.noise_strategies = noise_strategies or {}
+        self.noise_strategies = sublekwargs["noise_strategies"] or {}
+
+        self.known_tokens = None
+        self.ambiguous_tokens = None
+        self.known_targets = {}  # TODO Add method to compute them
 
     @property
     def all_label_encoders(self):
@@ -471,6 +501,12 @@ class MultiLabelEncoder(object):
 
         return True
 
+    def set_tasks(self, tasks):
+        for task in tasks:
+            task_kwargs = {opt: value for opt, value in task.items()
+                           if opt in signature(LabelEncoder.__init__).parameters}
+            self.add_task(**task_kwargs)
+
     def add_task(self, name, **meta):
         self.tasks[name] = LabelEncoder(name=name, **meta)
 
@@ -484,28 +520,28 @@ class MultiLabelEncoder(object):
 
         return self
 
-    @classmethod
-    def from_settings(cls, settings, tasks=None):
-        le = cls(word_max_size=settings.word_max_size,
-                 word_min_freq=settings.word_min_freq,
-                 word_lower=settings.word_lower,
-                 char_max_size=settings.char_max_size,
-                 char_min_freq=settings.char_min_freq,
-                 char_lower=settings.char_lower,
-                 char_eos=settings.char_eos,
-                 char_bos=settings.char_bos,
-                 utfnorm=settings.utfnorm,
-                 utfnorm_type=settings.utfnorm_type,
-                 drop_diacritics=settings.drop_diacritics,
-                 noise_strategies=settings.noise_strategies)
-
-        for task in settings.tasks:
-            if tasks is not None and task['settings']['target'] not in tasks:
-                raise ValueError("No available data for task [{}]".format(
-                    task['settings']['target']))
-            le.add_task(task['name'], level=task['level'], **task['settings'])
-
-        return le
+    # @classmethod
+    # def from_settings(cls, settings, tasks=None):
+    #     le = cls(word_max_size=settings.word_max_size,
+    #              word_min_freq=settings.word_min_freq,
+    #              word_lower=settings.word_lower,
+    #              char_max_size=settings.char_max_size,
+    #              char_min_freq=settings.char_min_freq,
+    #              char_lower=settings.char_lower,
+    #              char_eos=settings.char_eos,
+    #              char_bos=settings.char_bos,
+    #              utfnorm=settings.utfnorm,
+    #              utfnorm_type=settings.utfnorm_type,
+    #              drop_diacritics=settings.drop_diacritics,
+    #              noise_strategies=settings.noise_strategies)
+    #
+    #     for task in settings.tasks:
+    #         if tasks is not None and task['settings']['target'] not in tasks:
+    #             raise ValueError("No available data for task [{}]".format(
+    #                 task['settings']['target']))
+    #         le.add_task(task['name'], level=task['level'], **task['settings'])
+    #
+    #     return le
 
     def fit(self, lines, expand_mode=False, skip_fitted=False):
         """
@@ -575,6 +611,31 @@ class MultiLabelEncoder(object):
             (line for (_, line) in reader.readsents(silent=False)),
             expand_mode=expand_mode,
             skip_fitted=skip_fitted)
+
+    def get_known_and_ambigous_tokens(self, train_reader):
+        """ Retrieve known and ambiguous token for all label encoders, for one dataset
+
+        :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
+        :return: Known set of tokens, ambiguous token par task (Dict[task, Set[str])
+        """
+        known = set()
+        ambs = defaultdict(lambda: defaultdict(Counter))
+        for _, (inp, tasks) in train_reader.readsents_for_labelencoder():
+            known.update(inp)
+            for le in self.tasks.values():
+                for tok, true in zip(inp, le.preprocess(tasks[le.target], inp)):
+                    ambs[le.target][tok][true] += 1
+        ambs = {t: set(tok for tok in ambs[t] if len(ambs[t][tok]) > 1) for t in ambs}
+
+        return known, ambs
+
+    def set_known_and_ambigous_tokens(self, train_reader):
+        """Retrieve known and ambiguous token for all label encoders, for one dataset
+
+        :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
+        :return: Known set of tokens, ambiguous token par task (Dict[task, Set[str])
+        """
+        self.known_tokens, self.ambiguous_tokens = self.get_known_and_ambigous_tokens(train_reader)
 
     def transform(self, sents: Union[List[Sentence], List[Tuple[Sentence, DictGT]]]):
         """

@@ -35,7 +35,7 @@ class TSVReader(Reader):
             fields = header_line.strip().split(self.sep)
             return fields
 
-    def readsents_for_labelencoder(self, **kwargs):
+    def readsents(self, **kwargs):
         with open(self.path, encoding=self.encoding) as f:
             sent_words = []
             sent_tasks_labels = defaultdict(list)
