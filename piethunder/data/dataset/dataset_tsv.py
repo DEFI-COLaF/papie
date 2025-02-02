@@ -44,7 +44,7 @@ class TSVReader(Reader):
                     continue
                 line = line.strip()
                 if not line and sent_words:
-                    yield None, (sent_words, sent_tasks_labels)
+                    yield sent_words, sent_tasks_labels
                     # Reset for next sentence
                     sent_words = []
                     sent_tasks_labels = defaultdict(list)
@@ -53,11 +53,11 @@ class TSVReader(Reader):
                     fields = line.split(self.sep)
                     word = fields[0]
                     sent_words.append(word)
-                    for task, col in self.tasks_columns:
+                    for task, col in self.tasks_columns.items():
                         sent_tasks_labels[task].append(fields[col])
 
         if sent_words:
-            yield None, (sent_words, sent_tasks_labels)
+            yield sent_words, sent_tasks_labels
 
 
 class PieDatasetFromTSV(PieDataset, TSVReader):
@@ -65,7 +65,7 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
     def __init__(
             self,
             path,
-            tasks,
+            tasks_names,
             sep="\t",
             tasks_columns: dict = None,
             header=None,
@@ -75,7 +75,7 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
         self.header = header
         self.tasks_columns = tasks_columns
 
-        super().__init__(path, tasks, **parent_settings)
+        super().__init__(path, tasks_names, **parent_settings)
 
         if not self.tasks_columns:
             self.tasks_columns = {t: i for i, t in enumerate(self.doc_columns)}
@@ -89,9 +89,12 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
         # Read sentence from file
         sent_words = []
         sent_tasks_labels = defaultdict(list)
-        with open(self.path, encoding=self.encoding) as f:
-            f.seek(index)
+        with open(self.path, "rb") as f:
+            f.seek(self.sent_starts[index])
             for line in f:  # TODO Implement max_sent_len
+                line = line.decode(self.encoding)
+                if line == "\n":
+                    break
                 word_fields = line.strip().split(self.sep)
                 # Get raw word
                 word_raw = word_fields[0]
@@ -137,15 +140,22 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
         """Extract the line indexes of all sentence starts
         (sentences are split across multiple lines, 1 per token)"""
         sent_starts = []
-        with open(self.path, encoding=self.encoding) as f:
-            for line_i, line in enumerate(f):
-                last_line_empty = True
+        cur_offset = 0
+        with open(self.path, "rb") as f:
+            last_line_empty = True
+            line_i = -1
+            while True:
+                line_i += 1
+                cur_offset = f.tell()
+                line = f.readline()
+                if line == b"":  # EOF
+                    break
                 if line_i == 0 and self.header is not None:
                     continue
-                current_line_empty = bool(line.strip())
+                current_line_empty = not bool(line.strip())
                 if current_line_empty is False and last_line_empty is True:
                     # Save start of new sentence
-                    sent_starts.append(line_i)
+                    sent_starts.append(cur_offset)
                     # Check max_sents limit
                     if self.max_sents is not None and len(sent_starts) >= self.max_sents:
                         break

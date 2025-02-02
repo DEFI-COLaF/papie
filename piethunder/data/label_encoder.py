@@ -608,7 +608,7 @@ class MultiLabelEncoder(object):
         fit reader in a non verbose way (to warn about parsing issues)
         """
         return self.fit(
-            (line for (_, line) in reader.readsents(silent=False)),
+            (line for line in reader.readsents(silent=False)),
             expand_mode=expand_mode,
             skip_fitted=skip_fitted)
 
@@ -620,10 +620,10 @@ class MultiLabelEncoder(object):
         """
         known = set()
         ambs = defaultdict(lambda: defaultdict(Counter))
-        for _, (inp, tasks) in train_reader.readsents_for_labelencoder():
+        for inp, tasks in train_reader.readsents():
             known.update(inp)
             for le in self.tasks.values():
-                for tok, true in zip(inp, le.preprocess(tasks[le.target], inp)):
+                for tok, true in zip(inp, le.preprocess(tasks[le.target])):
                     ambs[le.target][tok][true] += 1
         ambs = {t: set(tok for tok in ambs[t] if len(ambs[t][tok]) > 1) for t in ambs}
 

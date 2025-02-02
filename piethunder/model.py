@@ -1,5 +1,4 @@
 from copy import deepcopy
-from typing import List
 
 import lightning as L
 from torchmetrics.classification import Accuracy
@@ -16,7 +15,6 @@ from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
 from piethunder.layers.decoders import LinearDecoder
-from piethunder.layers import initialization
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
 
@@ -52,7 +50,6 @@ class PIEModel(nn.Module):
                 label_encoder=label_encoder.word,
                 dropout=dropout
             )
-            initialization.init_embeddings(self.wemb)
 
         self.cemb = embedding.RNNEmbedding(
             num_embeddings=len(label_encoder.char),
@@ -260,7 +257,7 @@ class PieThunder(L.LightningModule):
     def __init__(
             self,
             multilabelencoder: MultiLabelEncoder,
-            tasks: List[Task],
+            tasks_dict: dict[str, Task],
             include_lm: bool,
             model_config: dict,
             task_scheduler_config: dict,
@@ -269,18 +266,19 @@ class PieThunder(L.LightningModule):
     ):
         super().__init__()
         self.multilabelencoder = multilabelencoder
-        self.tasks = tasks
+        self.tasks = tasks_dict
         self.include_lm = include_lm
 
         self.model = PIEModel(
             label_encoder=multilabelencoder,
-            tasks=tasks,
+            tasks=self.tasks,
+            include_lm=include_lm,
             **model_config
         )
 
         # Setup training schedulers
         self.task_scheduler_monitor = task_scheduler_config.pop("monitor")
-        self.task_scheduler = TaskScheduler(list(self.tasks), self.include_lm, **task_scheduler_config)
+        self.task_scheduler = TaskScheduler(list(self.tasks.values()), self.include_lm, **task_scheduler_config)
         self.optimizer_config = optimizer_config
         self.lr_scheduler_config = lr_scheduler_config
 
@@ -301,13 +299,13 @@ class PieThunder(L.LightningModule):
             self.accuracy_known["lm_fwd"] = Accuracy(task="multiclass", num_classes=num_classes)
             self.accuracy_known["lm_bwd"] = Accuracy(task="multiclass", num_classes=num_classes)
         for task_name, task in self.tasks.items():
-            num_classes = len(self.multilabelencoder.tasks[task])
-            self.accuracy_all[task] = Accuracy(task="multiclass", num_classes=num_classes)
-            self.accuracy_known[task] = Accuracy(task="multiclass", num_classes=num_classes)
-            self.accuracy_unk[task] = Accuracy(task="multiclass", num_classes=num_classes)
-            self.accuracy_amb[task] = Accuracy(task="multiclass", num_classes=num_classes)
+            num_classes = len(self.multilabelencoder.tasks[task_name])
+            self.accuracy_all[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
+            self.accuracy_known[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
+            self.accuracy_unk[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
+            self.accuracy_amb[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
             if task['level'].lower() == 'char':
-                self.accuracy_unk_targets[task] = Accuracy(task="multiclass", num_classes=num_classes)
+                self.accuracy_unk_targets[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
 
         self.metrics = {
             "accuracy": {
@@ -319,6 +317,8 @@ class PieThunder(L.LightningModule):
         }
 
     def configure_optimizers(self):
+        return_dict = {}
+
         # Get optimizer class
         optimizer_name = self.optimizer_config["name"]
         if hasattr(torch.optim, optimizer_name):
@@ -336,13 +336,17 @@ class PieThunder(L.LightningModule):
         optimizer_config_copy = deepcopy(self.optimizer_config)
         del optimizer_config_copy["name"]
         optimizer = optimizer_class(self.parameters(), **optimizer_config_copy)
+        return_dict["optimizer"] = optimizer
 
         # Instantiate LR scheduler
         lr_scheduler_config_copy = deepcopy(self.lr_scheduler_config)
         del lr_scheduler_config_copy["name"]
+        if "monitor" in lr_scheduler_config_copy:
+            return_dict["monitor"] = lr_scheduler_config_copy.pop("monitor")
         lr_scheduler = lr_scheduler_class(optimizer, **lr_scheduler_config_copy)
+        return_dict["lr_scheduler"] = lr_scheduler
 
-        return {"optimizer": optimizer, "lr_scheduler": lr_scheduler}
+        return return_dict
 
     def compute_loss(self, batch, logits_dict, target_tasks):
         # Compute loss for each task

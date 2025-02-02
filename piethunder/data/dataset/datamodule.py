@@ -26,8 +26,8 @@ class PieDataModule(L.LightningDataModule):
         self.path_val = path_val
         self.path_test = path_test
 
-        self.tasks_full = tasks
-        self.tasks_list = [t["name"] for t in tasks]
+        self.tasks_dict = {t.name: t for t in tasks}
+        self.tasks_names = list(self.tasks_dict.keys())
 
         self.multilabelencoder_opts = multilabelencoder
         self.dataset_params = dataset_params
@@ -47,7 +47,7 @@ class PieDataModule(L.LightningDataModule):
     def prepare_data(self):
         # Instantiate MultiLabelEncoder
         self.multilabelencoder = MultiLabelEncoder(
-            tasks=self.tasks_full,
+            tasks=list(self.tasks_dict.values()),
             **self.multilabelencoder_opts
         )
 
@@ -55,7 +55,7 @@ class PieDataModule(L.LightningDataModule):
         train_ext = os.path.splitext(self.path_train)[1]
         reader = ext_to_reader_class[train_ext](
             self.path_train,
-            self.tasks_list,
+            self.tasks_names,
             **self.get_subset_opts(self.reader_params, "train")
         )
         self.multilabelencoder.fit_reader(reader)
@@ -71,7 +71,7 @@ class PieDataModule(L.LightningDataModule):
             cls_dataset_train = ext_to_dataset_class[train_ext]
             self.dataset_train = cls_dataset_train(
                 self.path_train,
-                self.tasks,
+                self.tasks_names,
                 label_encoder=self.multilabelencoder,
                 **self.get_subset_opts(self.dataset_params, "train"),
                 **self.get_subset_opts(self.reader_params, "train")
@@ -82,7 +82,7 @@ class PieDataModule(L.LightningDataModule):
             cls_dataset_val = ext_to_dataset_class[val_ext]
             self.dataset_val = cls_dataset_val(
                 self.path_val,
-                self.tasks,
+                self.tasks_names,
                 label_encoder=self.multilabelencoder,
                 **self.get_subset_opts(self.dataset_params, "val"),
                 **self.get_subset_opts(self.reader_params, "val")
@@ -94,7 +94,7 @@ class PieDataModule(L.LightningDataModule):
             cls_dataset_test = ext_to_dataset_class[test_ext]
             self.dataset_test = cls_dataset_test(
                 self.path_test,
-                self.tasks,
+                self.tasks_names,
                 label_encoder=self.multilabelencoder,
                 **self.get_subset_opts(self.dataset_params, "test"),
                 **self.get_subset_opts(self.reader_params, "test")

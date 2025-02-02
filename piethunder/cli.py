@@ -15,5 +15,5 @@ class PieCLI(LightningCLI):
         parser.link_arguments("tasks", "data.tasks", apply_on="parse")
 
         # Link arguments to model
-        parser.link_arguments("tasks", "model.tasks", apply_on="parse")
+        parser.link_arguments("data.tasks_dict", "model.tasks_dict", apply_on="instantiate")
         parser.link_arguments("data.multilabelencoder", "model.multilabelencoder", apply_on="instantiate")

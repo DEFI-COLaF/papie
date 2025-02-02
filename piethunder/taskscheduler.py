@@ -1,5 +1,6 @@
 """Original source code taken from pie.trainer: https://github.com/emanjavacas/pie/blob/0ca4311a57b2439994e5fcdc02f4d008ee268a9c/pie/trainer.py"""
 
+
 class TaskScheduler(object):
     """
     Track scores
