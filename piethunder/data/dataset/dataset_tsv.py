@@ -11,14 +11,15 @@ class TSVReader(Reader):
             sep="\t",
             tasks_columns: dict = None,
             header=None,
-            encoding="utf-8"
+            encoding="utf-8",
+            max_sents=None
     ):
         self.sep = sep
         self.header = header
 
         self.tasks_columns = tasks_columns
 
-        super().__init__(path, tasks, encoding)
+        super().__init__(path, tasks, encoding, max_sents)
 
         if not self.tasks_columns:
             self.tasks_columns = {t: i for i, t in enumerate(self.doc_columns)}
@@ -35,15 +36,19 @@ class TSVReader(Reader):
             fields = header_line.strip().split(self.sep)
             return fields
 
-    def readsents(self, **kwargs):
+    def readsents(self):
         with open(self.path, encoding=self.encoding) as f:
+            n_sents = 0
             sent_words = []
             sent_tasks_labels = defaultdict(list)
             for line_i, line in enumerate(f):
                 if line_i == 0 and self.header is not None:
                     continue
+                if self.max_sents is not None and n_sents >= self.max_sents:
+                    break
                 line = line.strip()
                 if not line and sent_words:
+                    n_sents += 1
                     yield sent_words, sent_tasks_labels
                     # Reset for next sentence
                     sent_words = []
@@ -57,6 +62,7 @@ class TSVReader(Reader):
                         sent_tasks_labels[task].append(fields[col])
 
         if sent_words:
+            n_sents += 1
             yield sent_words, sent_tasks_labels
 
 

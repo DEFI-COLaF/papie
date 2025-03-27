@@ -8,7 +8,8 @@ class Reader(ABC):
             self,
             path,
             tasks,
-            encoding="utf-8"
+            encoding="utf-8",
+            max_sents=None
     ):
         self.path = path
         self.encoding = encoding
@@ -16,6 +17,8 @@ class Reader(ABC):
         self.tasks = tasks
         self.doc_columns = self._set_doc_tasks()
         self.check_tasks()
+
+        self.max_sents = max_sents
 
     @abstractmethod
     def _set_doc_tasks(self):
@@ -39,7 +42,7 @@ class PieDataset(Reader, Dataset):  # FIXME PieDataset(ABC, Reader, Dataset) lea
             encoding="utf-8"
     ):
         Dataset.__init__(self)
-        Reader.__init__(self, path, tasks, encoding=encoding)
+        Reader.__init__(self, path, tasks, encoding=encoding, max_sents=max_sents)
         self.path = path
         self.encoding = encoding
 
@@ -49,8 +52,7 @@ class PieDataset(Reader, Dataset):  # FIXME PieDataset(ABC, Reader, Dataset) lea
 
         self.label_encoder = label_encoder
 
-        self.max_sents = max_sents
-        self.max_sent_len = max_sent_len
+        self.max_sent_len = max_sent_len  # TODO Move to Reader
 
     # @abstractmethod
     def __len__(self):

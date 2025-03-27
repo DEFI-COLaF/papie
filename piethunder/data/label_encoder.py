@@ -608,7 +608,7 @@ class MultiLabelEncoder(object):
         fit reader in a non verbose way (to warn about parsing issues)
         """
         return self.fit(
-            (line for line in reader.readsents(silent=False)),
+            (line for line in reader.readsents()),
             expand_mode=expand_mode,
             skip_fitted=skip_fitted)
 
