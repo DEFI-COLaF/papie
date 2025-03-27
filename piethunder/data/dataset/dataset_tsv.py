@@ -90,10 +90,10 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
         sent_words = []
         sent_tasks_labels = defaultdict(list)
         with open(self.path, "rb") as f:
-            f.seek(self.sent_starts[index])
+            f.seek(self.sent_starts[index])  # TODO Refactor with memory_map instead ?
             for line in f:  # TODO Implement max_sent_len
                 line = line.decode(self.encoding)
-                if line == "\n":
+                if line == "\n":  # TODO or if not line.strip() ?
                     break
                 word_fields = line.strip().split(self.sep)
                 # Get raw word
@@ -103,26 +103,16 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
                 for task, col in self.tasks_columns.items():
                     sent_tasks_labels[task].append(word_fields[col])
 
-        # Encode words
-        word_ids = [self.word_encoder.transform(w) for w in sent_words]
+        # Encode words, chars and tasks into IDs
+        word_ids = self.label_encoder.word.transform(sent_words)
+        char_ids = self.label_encoder.char.transform(sent_words)
+        tasks_encoded = {
+            task: self.label_encoder.tasks[task].transform(sent_tasks_labels[task])
+            for task in self.tasks_columns
+        }
 
-        # Encode characters
-        char_ids = []
-        for w in sent_words:
-            char_ids.extend(self.char_encoder.transform(w))
         # Get number of characters in each word
         char_lengths = [len(w) for w in sent_words]
-
-        # Encode tasks labels
-        tasks_encoded = {}
-        for tname, task_encoder in self.tasks_encoders.items():
-            if task_encoder.level == "char":
-                task_encoded = []
-                for w_label in sent_tasks_labels[tname]:
-                    task_encoded.extend(task_encoder.transform(w_label))
-                tasks_encoded[tname] = task_encoded
-            else:
-                tasks_encoded[tname] = task_encoder.transform(sent_tasks_labels[tname])
 
         # Return sample
         sample_dict = {

@@ -458,7 +458,7 @@ class PieThunder(L.LightningModule):
             "char_ids": batch["char_ids"],
             "char_lengths": batch["char_lengths"]
         }
-        target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
+        target_tasks = list(batch["tasks_encoded"])  # Names of the tasks to predict
 
         # Pass through the model
         logits = self.model(inputs, target_tasks)

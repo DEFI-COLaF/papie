@@ -212,6 +212,7 @@ def make_length_mask(lengths):
                 .repeat(batch, 1) \
                 .lt(lengths.unsqueeze(1))
 
+
 def sequential_dropout(inp, p, training):
     if not training or not p:
         return inp

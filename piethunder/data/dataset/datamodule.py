@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader
 
 from piethunder.data.label_encoder import MultiLabelEncoder
 from piethunder.utils.task import Task
+from piethunder.utils.torch_utils import pad_batch
 from . import ext_to_reader_class, ext_to_dataset_class
 
 
@@ -103,17 +104,98 @@ class PieDataModule(L.LightningDataModule):
     def train_dataloader(self):
         return DataLoader(
             self.dataset_train,
+            collate_fn=DataCollatorForPIE(self.multilabelencoder),
             **self.get_subset_opts(self.dataloader_hparams, "train")
         )
 
     def val_dataloader(self):
         return DataLoader(
             self.dataset_val,
+            collate_fn=DataCollatorForPIE(self.multilabelencoder),
             **self.get_subset_opts(self.dataloader_hparams, "val")
         )
 
     def predict_dataloader(self):
         return DataLoader(
             self.dataset_test,
+            collate_fn=DataCollatorForPIE(self.multilabelencoder),
             **self.get_subset_opts(self.dataloader_hparams, "test")
         )
+
+
+class DataCollatorForPIE:
+    """
+    Data collator for PieDataset inputs
+
+
+    for input = {
+        "raw_words": list sent_words,
+        "word_ids": list word_ids,
+        "word_lengths": int len(sent_words),
+        "char_ids": list char_ids,
+        "char_lengths": list char_lengths,
+        "raw_tasks": dict {task: list sent_task_labels},
+        "tasks_encoded": dict {task: list task_encoded}
+    }
+    returns:
+    batch = {
+        "raw_words": list [sent_1_words, sent_2_words, ...],
+        "word_ids": padded tensor [word_ids_1, word_ids_2, ...],
+        "word_lengths": tensor [len(sent_1_words),len(sent_2_words)],
+        "char_ids": padded tensor [char_ids_1, char_ids_2, ...],
+        "char_lengths": padded tensor [char_lengths_1, char_lengths_2, ...],
+        "raw_tasks": dict {task: list [sent_1_task_labels, sent_2_task_labels, ...]},
+        "tasks_encoded": dict {task: padded tensor [task_encoded_1, tasks_encoded_2, ...]
+    }
+    """
+
+    def __init__(self, label_encoder: MultiLabelEncoder):
+        self.label_encoder = label_encoder
+
+    def __call__(self, samples):
+        # TODO Check tensor dtypes (use int when possible)
+        # TODO Check in debug mode
+        batch_len = len(samples)
+        batch = {}
+
+        # Batch key 'raw_words'
+        batch["raw_words"] = [s["raw_words"] for s in samples]
+
+        # Batch key 'raw_tasks'
+        tasks = list(samples[0]["raw_tasks"])
+        batch["raw_tasks"] = {
+            task: [s["raw_tasks"][task] for s in samples]
+            for task in tasks
+        }
+
+        # Batch keys 'word_ids' and 'word_lengths'
+        batch["word_ids"], batch["word_lengths"] = pad_batch(
+            [s["word_ids"] for s in samples],
+            self.label_encoder.word.get_pad(),
+            return_lengths=True
+        )
+
+        # Batch key 'char_ids' and 'char_lengths'
+        # Pack char IDs without sentence info (only group by words)  # TODO Compare with original PaPie in debug mode
+        char_ids = [word_chars for s in samples for word_chars in s["char_ids"]]
+        batch["char_ids"], batch["char_lengths"] = pad_batch(
+            char_ids,
+            self.label_encoder.char.get_pad(),
+            return_lengths=True
+        )
+
+        # Batch key 'tasks_encoded'
+        batch["tasks_encoded"] = {}
+        for task in tasks:
+            task_encoder = self.label_encoder.tasks[task]
+            if task_encoder.level == "char":
+                task_ids = [word_labels for s in samples for word_labels in s["tasks_encoded"][task]]
+            else:
+                task_ids = [s["tasks_encoded"][task] for s in samples]
+            batch["tasks_encoded"][task] = pad_batch(
+                task_ids,
+                task_encoder.get_pad(),
+                return_lengths=True  # TODO Compare with original PaPie in debug mode
+            )
+
+        return batch

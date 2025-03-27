@@ -47,12 +47,7 @@ class PieDataset(Reader, Dataset):  # FIXME PieDataset(ABC, Reader, Dataset) lea
         self.doc_columns = self._set_doc_tasks()
         self.check_tasks()
 
-        self.word_encoder = label_encoder.word
-        self.char_encoder = label_encoder.char
-
-        self.tasks_encoders = {}
-        for task in self.tasks:
-            self.tasks_encoders[task] = label_encoder.tasks[task]
+        self.label_encoder = label_encoder
 
         self.max_sents = max_sents
         self.max_sent_len = max_sent_len

@@ -671,7 +671,7 @@ class MultiLabelEncoder(object):
                 continue
 
             for le in self.tasks.values():
-                task_data = le.transform(tasks[le.target], inp)
+                task_data = le.transform(tasks[le.target])
                 # add data
                 if le.level == 'char':
                     tasks_dict[le.name].extend(task_data)
