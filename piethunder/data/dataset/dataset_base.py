@@ -15,8 +15,7 @@ class Reader(ABC):
         self.encoding = encoding
 
         self.tasks = tasks
-        self.doc_columns = self._set_doc_tasks()
-        self.check_tasks()
+        self.doc_columns = None
 
         self.max_sents = max_sents
 
@@ -25,9 +24,7 @@ class Reader(ABC):
         raise NotImplementedError
 
     def check_tasks(self):
-        missing_tasks = set(self.tasks) - set(self.doc_columns)
-        if missing_tasks:
-            raise ValueError(f"The following tasks were not found in the document: {sorted(missing_tasks)}")
+        raise NotImplementedError
 
 
 class PieDataset(Reader, Dataset):  # FIXME PieDataset(ABC, Reader, Dataset) leads to error
@@ -43,12 +40,6 @@ class PieDataset(Reader, Dataset):  # FIXME PieDataset(ABC, Reader, Dataset) lea
     ):
         Dataset.__init__(self)
         Reader.__init__(self, path, tasks, encoding=encoding, max_sents=max_sents)
-        self.path = path
-        self.encoding = encoding
-
-        self.tasks = tasks
-        self.doc_columns = self._set_doc_tasks()
-        self.check_tasks()
 
         self.label_encoder = label_encoder
 

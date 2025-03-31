@@ -54,7 +54,6 @@ class LabelEncoder(object):
             self,
             level='token',
             name=None,
-            target=None,
             lower=False,
             utfnorm=False,
             utfnorm_type='NFKD',
@@ -86,7 +85,6 @@ class LabelEncoder(object):
         self.max_size = max_size
         self.min_freq = min_freq
         self.level = level.lower()
-        self.target = target
         self.name = name
         self.reserved = reserved + (constants.UNK,)  # always use <unk>
         self.reserved += tuple([sym for sym in [self.eos, self.pad, self.bos] if sym])
@@ -114,7 +112,7 @@ class LabelEncoder(object):
         return len(self.table)
 
     def __eq__(self, other):
-        if type(other) != LabelEncoder:
+        if not isinstance(other, LabelEncoder):
             return False
 
         return self.pad == other.pad and \
@@ -125,7 +123,6 @@ class LabelEncoder(object):
             self.lower == other.lower and \
             self.utfnorm == other.utfnorm and \
             self.drop_diacritics == other.drop_diacritics and \
-            self.target == other.target and \
             self.freqs == other.freqs and \
             self.table == other.table and \
             self.inverse_table == other.inverse_table and \
@@ -139,10 +136,10 @@ class LabelEncoder(object):
 
         return (
                 '<LabelEncoder name="{}" lower="{}" utfnorm="{}" utfnorm_type="{}" ' +
-                'target="{}" vocab="{}" level="{}" fitted="{}"/>'
+                ' vocab="{}" level="{}" fitted="{}"/>'
         ).format(
             self.name, self.lower, self.utfnorm, self.utfnorm_type,
-            self.target, self.level, length, self.fitted)
+            self.level, length, self.fitted)
 
     def get_type_stats(self):
         """
@@ -405,7 +402,6 @@ class LabelEncoder(object):
                 'utfnorm': self.utfnorm,
                 'utfnorm_type': self.utfnorm_type,
                 'drop_diacritics': self.drop_diacritics,
-                'target': self.target,
                 'max_size': self.max_size,
                 'min_freq': self.min_freq,
                 'freqs': dict(self.freqs),
@@ -416,7 +412,7 @@ class LabelEncoder(object):
     @classmethod
     def from_json(cls, obj):
         inst = cls(pad=obj['pad'], eos=obj['eos'], bos=obj['bos'],
-                   level=obj['level'], target=obj['target'], lower=obj['lower'],
+                   level=obj['level'], lower=obj['lower'],
                    max_size=obj['max_size'], min_freq=obj['min_freq'],
                    drop_diacritics=obj.get('drop_diacritics', False),
                    utfnorm=obj.get('utfnorm', False),
@@ -505,6 +501,7 @@ class MultiLabelEncoder(object):
         for task in tasks:
             task_kwargs = {opt: value for opt, value in task.items()
                            if opt in signature(LabelEncoder.__init__).parameters}
+
             self.add_task(**task_kwargs)
 
     def add_task(self, name, **meta):
@@ -519,29 +516,6 @@ class MultiLabelEncoder(object):
                     task=name, level=meta['level']))
 
         return self
-
-    # @classmethod
-    # def from_settings(cls, settings, tasks=None):
-    #     le = cls(word_max_size=settings.word_max_size,
-    #              word_min_freq=settings.word_min_freq,
-    #              word_lower=settings.word_lower,
-    #              char_max_size=settings.char_max_size,
-    #              char_min_freq=settings.char_min_freq,
-    #              char_lower=settings.char_lower,
-    #              char_eos=settings.char_eos,
-    #              char_bos=settings.char_bos,
-    #              utfnorm=settings.utfnorm,
-    #              utfnorm_type=settings.utfnorm_type,
-    #              drop_diacritics=settings.drop_diacritics,
-    #              noise_strategies=settings.noise_strategies)
-    #
-    #     for task in settings.tasks:
-    #         if tasks is not None and task['settings']['target'] not in tasks:
-    #             raise ValueError("No available data for task [{}]".format(
-    #                 task['settings']['target']))
-    #         le.add_task(task['name'], level=task['level'], **task['settings'])
-    #
-    #     return le
 
     def fit(self, lines, expand_mode=False, skip_fitted=False):
         """
@@ -586,10 +560,10 @@ class MultiLabelEncoder(object):
             if self.char in lencs_to_update:
                 self.char.add(inp)
 
-            for le in self.tasks.values():
+            for task_name, le in self.tasks.items():
                 if le not in lencs_to_update:
                     continue
-                le.add(tasks[le.target])
+                le.add(tasks[task_name])
 
         for le in lencs_to_fit:
             le.compute_vocab()
@@ -622,9 +596,9 @@ class MultiLabelEncoder(object):
         ambs = defaultdict(lambda: defaultdict(Counter))
         for inp, tasks in train_reader.readsents():
             known.update(inp)
-            for le in self.tasks.values():
-                for tok, true in zip(inp, le.preprocess(tasks[le.target])):
-                    ambs[le.target][tok][true] += 1
+            for task_name, le in self.tasks.items():
+                for tok, true in zip(inp, le.preprocess(tasks[task_name])):
+                    ambs[task_name][tok][true] += 1
         ambs = {t: set(tok for tok in ambs[t] if len(ambs[t][tok]) > 1) for t in ambs}
 
         return known, ambs
@@ -670,13 +644,13 @@ class MultiLabelEncoder(object):
                 # during inference there is no task data (pass None)
                 continue
 
-            for le in self.tasks.values():
-                task_data = le.transform(tasks[le.target])
+            for task_name, le in self.tasks.items():
+                task_data = le.transform(tasks[task_name])
                 # add data
                 if le.level == 'char':
-                    tasks_dict[le.name].extend(task_data)
+                    tasks_dict[task_name].extend(task_data)
                 else:
-                    tasks_dict[le.name].append(task_data)
+                    tasks_dict[task_name].append(task_data)
 
         return (word, char), tasks_dict
 

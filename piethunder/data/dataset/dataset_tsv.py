@@ -21,8 +21,11 @@ class TSVReader(Reader):
 
         super().__init__(path, tasks, encoding, max_sents)
 
+        self.doc_columns = self._set_doc_tasks()
         if not self.tasks_columns:
             self.tasks_columns = {t: i for i, t in enumerate(self.doc_columns)}
+
+        self.check_tasks()
 
     def _set_doc_tasks(self):
         if self.tasks_columns:
@@ -35,6 +38,11 @@ class TSVReader(Reader):
                 header_line = f.readline()
             fields = header_line.strip().split(self.sep)
             return fields
+
+    def check_tasks(self):
+        missing_tasks = set(self.tasks) - set(self.doc_columns)
+        if missing_tasks:
+            raise ValueError(f"The following tasks were not found in the document: {sorted(missing_tasks)}")
 
     def readsents(self):
         with open(self.path, encoding=self.encoding) as f:
@@ -72,19 +80,30 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
             self,
             path,
             tasks_names,
+            label_encoder,
             sep="\t",
             tasks_columns: dict = None,
             header=None,
-            **parent_settings
+            max_sents=None,
+            max_sent_len=None,
+            encoding="utf-8"
     ):
-        self.sep = sep
-        self.header = header
-        self.tasks_columns = tasks_columns
+        PieDataset.__init__(
+            self, path, tasks_names,
+            label_encoder=label_encoder,
+            max_sents=max_sents,
+            max_sent_len=max_sent_len,
+            encoding=encoding
+        )
+        TSVReader.__init__(
+            self, path, tasks_names,
+            sep=sep,
+            header=header,
+            tasks_columns=tasks_columns,
+            encoding=encoding
+        )
 
-        super().__init__(path, tasks_names, **parent_settings)
-
-        if not self.tasks_columns:
-            self.tasks_columns = {t: i for i, t in enumerate(self.doc_columns)}
+        self.check_tasks()
 
         self.sent_starts = self.create_sent_start_index()
 

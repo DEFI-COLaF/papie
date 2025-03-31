@@ -153,9 +153,6 @@ class DataCollatorForPIE:
         self.label_encoder = label_encoder
 
     def __call__(self, samples):
-        # TODO Check tensor dtypes (use int when possible)
-        # TODO Check in debug mode
-        batch_len = len(samples)
         batch = {}
 
         # Batch key 'raw_words'
@@ -176,7 +173,7 @@ class DataCollatorForPIE:
         )
 
         # Batch key 'char_ids' and 'char_lengths'
-        # Pack char IDs without sentence info (only group by words)  # TODO Compare with original PaPie in debug mode
+        # Pack char IDs without sentence info (only group by words)
         char_ids = [word_chars for s in samples for word_chars in s["char_ids"]]
         batch["char_ids"], batch["char_lengths"] = pad_batch(
             char_ids,
@@ -195,7 +192,7 @@ class DataCollatorForPIE:
             batch["tasks_encoded"][task] = pad_batch(
                 task_ids,
                 task_encoder.get_pad(),
-                return_lengths=True  # TODO Compare with original PaPie in debug mode
+                return_lengths=True
             )
 
         return batch
