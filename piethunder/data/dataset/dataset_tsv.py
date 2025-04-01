@@ -147,7 +147,8 @@ class PieDatasetFromTSV(PieDataset, TSVReader):
             "char_ids": char_ids,
             "char_lengths": char_lengths,
             "raw_tasks": sent_tasks_labels,
-            "tasks_encoded": tasks_encoded
+            "tasks_encoded": tasks_encoded,
+            "tasks_lengths": len(sent_words)
         }
         return sample_dict
 

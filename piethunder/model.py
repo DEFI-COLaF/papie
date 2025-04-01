@@ -39,6 +39,8 @@ class PIEModel(nn.Module):
         self.tasks = tasks
         self.include_lm = include_lm
 
+        self.dropout = dropout
+
         # Define all layers
 
         # Embedding layers
@@ -48,14 +50,14 @@ class PIEModel(nn.Module):
                 num_embeddings=len(label_encoder.word),
                 embedding_dim=wemb_dim,
                 label_encoder=label_encoder.word,
-                dropout=dropout
+                dropout=self.dropout
             )
 
         self.cemb = embedding.RNNEmbedding(
             num_embeddings=len(label_encoder.char),
             embedding_dim=cemb_dim,
             padding_idx=label_encoder.char.get_pad(),
-            dropout=dropout,
+            dropout=self.dropout,
             num_layers=cemb_layers,
             cell=rnn_cell
         )
@@ -66,7 +68,7 @@ class PIEModel(nn.Module):
             in_size=self.embedding.embedding_dim,
             hidden_size=sent_hidden_size,
             num_layers=sent_layers,
-            dropout=dropout,
+            dropout=self.dropout,
             cell=rnn_cell
         )
 
@@ -123,7 +125,6 @@ class PIEModel(nn.Module):
             )
 
     def forward(self, inputs, target_tasks, use_lm=False):
-        # ((word, wlen), (char, clen)), tasks = inputs  # TODO Update with dataloader
         word = inputs["word_ids"]
         wlen = inputs["word_lengths"]
         char = inputs["char_ids"]
@@ -156,7 +157,7 @@ class PIEModel(nn.Module):
             if len(emb) > 1:  # can't compute loss for 1-length batches
                 # always at first layer
                 lm_inputs = enc_outs[0]
-                # lm_inputs = F.dropout(lm_inputs, p=0, training=self.training)
+                lm_inputs = F.dropout(lm_inputs, p=0, training=self.training)
                 fwd, bwd = lm_inputs.chunk(2, dim=2)
                 # forward logits
                 logits['lm_fwd'] = self.lm_fwd_decoder(torch_utils.pad(fwd[:-1], pos='pre'))
@@ -165,61 +166,9 @@ class PIEModel(nn.Module):
 
         return logits
 
-    # def predict(self, inputs, *target_tasks, return_probs=False, use_lm=False):
-    #     """
-    #     inp : (word, wlen), (char, clen)
-    #     tasks : list of str, target tasks
-    #     """
-    #     tasks = set(self.tasks if not len(target_tasks) else target_tasks)
-    #     ((word, wlen), (char, clen)) = inputs
-    #     preds, probs = {}, {}
-    #
-    #     # Embedding
-    #     emb, _ = self.embedding(word, wlen, char, clen)
-    #
-    #     # Encoder
-    #     enc_outs = self.encoder(emb, wlen)
-    #
-    #     # Decoders
-    #     for task in target_tasks:
-    #         decoder = self.decoders[task]
-    #         outs = enc_outs[self.tasks[task]['layer']]
-    #
-    #         if self.label_encoder.tasks[task].level.lower() == 'char':
-    #             raise NotImplementedError
-    #         else:  # "token"
-    #             if isinstance(decoder, LinearDecoder):
-    #                 hyps, prob = decoder.predict(outs, wlen)
-    #             else:
-    #                 raise NotImplementedError
-    #             # elif isinstance(decoder, CRFDecoder):
-    #             #     hyps, prob = decoder.predict(outs, wlen)
-    #
-    #         preds[task] = hyps
-    #         probs[task] = prob
-    #
-    #     if use_lm is True:
-    #         if len(emb) > 1:  # can't compute loss for 1-length batches # TODO What if this happens during evaluation ?
-    #             # always at first layer
-    #             lm_inputs = enc_outs[0]
-    #             fwd, bwd = lm_inputs.chunk(2, dim=2)
-    #             # forward logits
-    #             hyps, prob = self.lm_fwd_decoder.predict(torch_utils.pad(fwd[:-1], pos='pre'), wlen)
-    #             preds["lm_fwd"] = hyps
-    #             probs["lm_fwd"] = prob
-    #             # backward logits
-    #             hyps, prob = self.lm_fwd_decoder.predict(torch_utils.pad(bwd[1:], pos='post'), wlen)
-    #             preds["lm_bwd"] = hyps
-    #             probs["lm_bwd"] = prob
-    #
-    #     if return_probs:
-    #         return preds, probs
-    #     else:
-    #         return preds
-
     def predict(self, inputs, target_tasks, return_probs=False, use_lm=False):
         """
-        inputs : TODO (DataLoader batch)
+        inputs : DataLoader batch
         tasks : list of str, tasks to predict
         """
         logits = self(inputs, target_tasks, use_lm)
@@ -229,13 +178,11 @@ class PIEModel(nn.Module):
         preds = {}
         probs = {}
 
-        # ((word, wlen), (char, clen)) = inputs  # TODO Update with dataloader
-        word = inputs["word_ids"]
         wlen = inputs["word_lengths"]
-        # char = inputs["char_ids"]
-        # clen = inputs["char_lengths"]
 
         for task, logits in task_to_logits.items():
+            if task in ["lm_fwd", "lm_bwd"]:
+                continue
             decoder = self.decoders[task]
             if self.label_encoder.tasks[task].level.lower() == 'char':
                 raise NotImplementedError
@@ -246,6 +193,8 @@ class PIEModel(nn.Module):
                     raise NotImplementedError
             preds[task] = hyps
             probs[task] = prob
+
+        # TODO Predict for LMs ?
 
         if return_probs:
             return preds, probs
@@ -352,8 +301,7 @@ class PieThunder(L.LightningModule):
         # Compute loss for each task
         tasks_losses = {}
         for task in target_tasks:
-            decoder = self.decoders[task]
-            # target = batch[2][0]  # TODO Improve/Change with dataloader
+            decoder = self.model.decoders[task]
             target = batch["tasks_encoded"][task]
             if self.tasks[task]['level'].lower() == 'char':
                 raise NotImplementedError
@@ -362,20 +310,19 @@ class PieThunder(L.LightningModule):
                     tasks_losses[task] = decoder.loss(logits_dict[task], target)
 
         if self.include_lm:
-            # target_words = batch[0][0]  # TODO Improve/Change with dataloader
-            target_words = batch["raw_words"]
+            target_words = batch["word_ids"]
             # Mark word targets with indexes to ignore (PAD and UNK)
             index_pad = self.multilabelencoder.word.get_pad()
             index_unk = self.multilabelencoder.word.table[UNK]
             ignore_indexes = torch.tensor([index_pad, index_unk]).to(target_words.device)
             target_words = torch.where(
                 torch.isin(target_words, ignore_indexes),
-                self.lm_fwd_decoder.loss_ignore_index,  # -100
+                self.model.lm_fwd_decoder.loss_ignore_index,  # -100
                 target_words
             )
             for lm_dir, lm_decoder in zip(
                     ["lm_fwd", "lm_bwd"],
-                    [self.lm_fwd_decoder, self.lm_bwd_decoder]
+                    [self.model.lm_fwd_decoder, self.model.lm_bwd_decoder]
             ):
                 tasks_losses[lm_dir] = lm_decoder.loss(logits_dict[lm_dir], target_words)
 
@@ -402,7 +349,7 @@ class PieThunder(L.LightningModule):
             else:
                 le = self.multilabelencoder.tasks[task]
                 # Flatten targets
-                trues[task] = [label for seq in inputs["raw_tasks"] for label in seq[task]]
+                trues[task] = [label for seq in inputs["raw_tasks"][task] for label in seq]
             # Run preprocessing functions
             trues[task] = le.preprocess(trues[task])
             # Flatten predictions
@@ -411,6 +358,7 @@ class PieThunder(L.LightningModule):
 
             # Compute accuracy on each split all/known/unk/amb/unk_trg
             # all
+            assert len(preds[task]) == len(trues[task])
             self.accuracy_all[task](preds[task], trues[task])
             # subsets
             if task in self.accuracy_unk:
@@ -472,17 +420,10 @@ class PieThunder(L.LightningModule):
         return total_loss
 
     def validation_step(self, batch, batch_idx):
-        # inputs, target_tasks = batch
-        inputs = {
-            "word_ids": batch["word_ids"],
-            "word_lengths": batch["word_lengths"],
-            "char_ids": batch["char_ids"],
-            "char_lengths": batch["char_lengths"]
-        }
         target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
 
         # Pass through the model
-        logits = self.model(inputs, target_tasks)
+        logits = self.model(batch, target_tasks, use_lm=True)
 
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
@@ -491,7 +432,7 @@ class PieThunder(L.LightningModule):
         self.log_loss(total_loss, tasks_losses, "val")
 
         # Compute metrics
-        self.compute_metrics(inputs, logits)
+        self.compute_metrics(batch, logits)
 
         # Log metrics
         self.log_metrics("val")

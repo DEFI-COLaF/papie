@@ -183,13 +183,14 @@ class DataCollatorForPIE:
 
         # Batch key 'tasks_encoded'
         batch["tasks_encoded"] = {}
+        batch["tasks_lengths"] = {}
         for task in tasks:
             task_encoder = self.label_encoder.tasks[task]
             if task_encoder.level == "char":
                 task_ids = [word_labels for s in samples for word_labels in s["tasks_encoded"][task]]
             else:
                 task_ids = [s["tasks_encoded"][task] for s in samples]
-            batch["tasks_encoded"][task] = pad_batch(
+            batch["tasks_encoded"][task], batch["tasks_lengths"][task] = pad_batch(
                 task_ids,
                 task_encoder.get_pad(),
                 return_lengths=True

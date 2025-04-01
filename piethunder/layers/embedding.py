@@ -17,7 +17,7 @@ class WordEmbedding(nn.Module):
             dropout=0.0
     ):
         super().__init__()
-        self.embedding_dim = embedding_dim * 2
+        self.embedding_dim = embedding_dim
 
         self.wemb = nn.Embedding(
             num_embeddings=num_embeddings,
@@ -128,7 +128,7 @@ class RNNEmbedding(nn.Module):
             nn.utils.rnn.pack_padded_sequence(char, nchars.cpu()),
             hidden
         )
-        if self.rnn.__name__ == "LSTM":  # emb out is a tuple (h_n, c_n) for LSTM, only h_n for GRU
+        if isinstance(emb, tuple):  # emb out is a tuple (h_n, c_n) for LSTM, only h_n for GRU
             emb = emb[0]
 
         # Convert output back into a padded tensor
