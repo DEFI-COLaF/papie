@@ -54,7 +54,7 @@ class LinearDecoder(nn.Module):
 
         return loss
 
-    def logits_to_preds(self, logits, lengths):
+    def logits_to_preds(self, logits, lengths, decode=True):
         """
 
         :param logits: torch.tensor output of self.forward() (batch x seq_len x vocab)?  # TODO Check shape
@@ -71,8 +71,11 @@ class LinearDecoder(nn.Module):
         output_probs, output_preds = [], []
         for idx, length in enumerate(lengths.tolist()):
             pred_stripped = preds[idx, :length]  # [1, 2, 1, 1, 3, PAD_idx, PAD_idx, PAD_idx] -> [1, 2, 1, 1, 3]
-            pred_decoded = self.label_encoder.inverse_transform(pred_stripped)
-            output_preds.append(pred_decoded)
+            if decode:
+                pred_decoded = self.label_encoder.inverse_transform(pred_stripped)
+                output_preds.append(pred_decoded)
+            else:
+                output_preds.append(pred_stripped)
             output_probs.append(pred_stripped.tolist())
 
         return output_preds, output_probs

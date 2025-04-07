@@ -174,7 +174,7 @@ class PIEModel(nn.Module):
         logits = self(inputs, target_tasks, use_lm)
         return self.logits_to_preds(inputs, logits, return_probs)
 
-    def logits_to_preds(self, inputs, task_to_logits, return_probs=False):
+    def logits_to_preds(self, inputs, task_to_logits, return_probs=False, decode=True):
         preds = {}
         probs = {}
 
@@ -188,7 +188,7 @@ class PIEModel(nn.Module):
                 raise NotImplementedError
             else:  # "token"
                 if isinstance(decoder, LinearDecoder):
-                    hyps, prob = decoder.logits_to_preds(logits, wlen)
+                    hyps, prob = decoder.logits_to_preds(logits, wlen, decode=decode)
                 else:
                     raise NotImplementedError
             preds[task] = hyps
@@ -235,12 +235,17 @@ class PieThunder(L.LightningModule):
         # self.known_tokens = known_tokens  # TODO Retrieve them from the multilabelencoder
         # self.ambiguous_tokens = ambiguous_tokens
         # self.known_targets = known_targets
+        self.metrics = {}
 
         self.accuracy_all = {}
         self.accuracy_known = {}
         self.accuracy_unk = {}
         self.accuracy_amb = {}
         self.accuracy_unk_targets = {}
+
+        self._configure_metrics()
+
+    def _configure_metrics(self):
         if self.include_lm:
             num_classes = len(self.multilabelencoder.word)
             self.accuracy_all["lm_fwd"] = Accuracy(task="multiclass", num_classes=num_classes)
@@ -264,6 +269,12 @@ class PieThunder(L.LightningModule):
                 "unknown_targets": self.accuracy_unk_targets
             }
         }
+
+    def _reset_metrics(self):  # TODO Apply at the end of each (training/validation) epoch
+        for metric_name, metric_dict in self.metrics.items():
+            for subset_name, subset_dict in metric_dict.items():
+                for task_name, task_metric in subset_dict.items():
+                    task_metric.reset()
 
     def configure_optimizers(self):
         return_dict = {}
@@ -333,40 +344,41 @@ class PieThunder(L.LightningModule):
         return total_loss, tasks_losses
 
     def compute_metrics(self, inputs, logits_dict):
-        preds = self.model.logits_to_preds(inputs, logits_dict, return_probs=False)
+        preds = self.model.logits_to_preds(inputs, logits_dict, return_probs=False, decode=False)
 
         # Flatten all tokens of all input lines
         tokens = [w for seq in inputs["raw_words"] for w in seq]
 
         # Get true values and flatten token-level predictions
-        trues = {}
         for task in preds.keys():
             if task in ["lm_fwd", "lm_bwd"]:
                 le = self.multilabelencoder.word
                 # Flatten targets + Filter out sentences with only 1 word
-                trues[task] = [w for seq in inputs["raw_words"] for w in seq
+                trues_raw = [w for seq in inputs["word_ids"] for w in seq
                                if len(seq) > 1]
             else:
                 le = self.multilabelencoder.tasks[task]
                 # Flatten targets
-                trues[task] = [label for seq in inputs["raw_tasks"][task] for label in seq]
+                trues_raw = [label for seq in inputs["raw_tasks"][task] for label in seq]
             # Run preprocessing functions
-            trues[task] = le.preprocess(trues[task])
+            trues_raw = le.preprocess(trues_raw)
+            # Get trues encoded
+            trues_encoded = torch.tensor(le.transform(trues_raw))
             # Flatten predictions
             if le.level == "token":
-                preds[task] = [pred for seq in preds[task] for pred in seq]
+                preds[task] = torch.tensor([int(pred) for seq in preds[task] for pred in seq])
 
             # Compute accuracy on each split all/known/unk/amb/unk_trg
             # all
-            assert len(preds[task]) == len(trues[task])
-            self.accuracy_all[task](preds[task], trues[task])
+            assert len(preds[task]) == len(trues_encoded)
+            self.accuracy_all[task](preds[task], trues_encoded)
             # subsets
             if task in self.accuracy_unk:
                 # Split preds and trues into known/unk/amb/unk_trg
                 known_targets = self.multilabelencoder.known_targets.get(task, None)
                 # known_targets = self.known_targets if task['level'].lower() == 'char' else None
                 subsets = metrics.split_known_unk_amb(
-                    preds[task], trues[task], tokens,
+                    preds[task], trues_encoded, trues_raw, tokens,
                     self.multilabelencoder.known_tokens,
                     self.multilabelencoder.ambiguous_tokens,
                     known_targets
@@ -376,12 +388,15 @@ class PieThunder(L.LightningModule):
                 else:
                     subset_known, subset_unk, subset_amb = subsets
                 # Compute known accuracy
-                self.accuracy_known[task](*subset_known)
+                if len(subset_known[0]):
+                    self.accuracy_known[task](*subset_known)
                 # Compute unk accuracy
-                self.accuracy_unk[task](*subset_unk)
+                if len(subset_unk[0]):
+                    self.accuracy_unk[task](*subset_unk)
                 # Compute amb accuracy
-                self.accuracy_amb[task](*subset_amb)
-                if known_targets:
+                if len(subset_amb[0]):
+                    self.accuracy_amb[task](*subset_amb)
+                if known_targets and len(subset_unk_trg[0]):
                     self.accuracy_unk_targets[task](*subset_unk_trg)
 
     def log_loss(self, total_loss, tasks_losses, prefix):
@@ -394,8 +409,9 @@ class PieThunder(L.LightningModule):
         for metric_name, metric_dict in self.metrics.items():
             for subset_name, subset_dict in metric_dict.items():
                 for task_name, task_metric in subset_dict.items():
+                    score = task_metric.compute()
                     metric_full_name = f"{prefix}_{task_name}_{metric_name}_{subset_name}"
-                    metrics_dict[metric_full_name] = task_metric
+                    metrics_dict[metric_full_name] = score
         self.log_dict(metrics_dict)
 
     def training_step(self, batch, batch_idx):
@@ -436,6 +452,9 @@ class PieThunder(L.LightningModule):
 
         # Log metrics
         self.log_metrics("val")
+
+        # Reset metrics
+        self._reset_metrics()
 
         return total_loss
 
