@@ -80,6 +80,18 @@ class LinearDecoder(nn.Module):
 
         return output_preds, output_probs
 
+    def decode_preds(self, preds):
+        """
+
+        :param preds: list of tensors (batch of predictions)
+        :return: list of decoded (string) predictions
+        """
+        decoded_preds = []
+        for sample in preds:
+            decoded = self.label_encoder.inverse_transform(sample)
+            decoded_preds.append(decoded)
+        return decoded_preds
+
     def predict(self, enc_outs, lengths):
         """
         Parameters

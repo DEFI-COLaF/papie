@@ -181,25 +181,47 @@ class PIEModel(nn.Module):
         wlen = inputs["word_lengths"]
 
         for task, logits in task_to_logits.items():
-            if task in ["lm_fwd", "lm_bwd"]:
-                continue
-            decoder = self.decoders[task]
-            if self.label_encoder.tasks[task].level.lower() == 'char':
-                raise NotImplementedError
-            else:  # "token"
+            if task == "lm_fwd":
+                decoder = self.lm_fwd_decoder
+            elif task == "lm_bwd":
+                decoder = self.lm_bwd_decoder
+            else:
+                decoder = self.decoders[task]
+            if task in ["lm_fwd", "lm_bwd"] or self.label_encoder.tasks[task].level.lower() == 'token':
                 if isinstance(decoder, LinearDecoder):
                     hyps, prob = decoder.logits_to_preds(logits, wlen, decode=decode)
                 else:
                     raise NotImplementedError
+            else:
+                raise NotImplementedError
             preds[task] = hyps
             probs[task] = prob
-
-        # TODO Predict for LMs ?
 
         if return_probs:
             return preds, probs
         else:
             return preds
+
+    def decode_preds(self, preds):
+        decoded_preds = {}
+
+        for task, preds in preds.items():
+            if task == "lm_fwd":
+                decoder = self.lm_fwd_decoder
+            elif task == "lm_bwd":
+                decoder = self.lm_bwd_decoder
+            else:
+                decoder = self.decoders[task]
+
+            if task in ["lm_fwd", "lm_bwd"] or self.label_encoder.tasks[task].level.lower() == 'token':
+                if isinstance(decoder, LinearDecoder):
+                    decoded_preds[task] = decoder.decode_preds(preds)
+                else:
+                    raise NotImplementedError
+            else:
+                raise NotImplementedError
+
+        return decoded_preds
 
 
 class PieThunder(L.LightningModule):
@@ -343,9 +365,12 @@ class PieThunder(L.LightningModule):
 
         return total_loss, tasks_losses
 
-    def compute_metrics(self, inputs, logits_dict):
-        preds = self.model.logits_to_preds(inputs, logits_dict, return_probs=False, decode=False)
-
+    def compute_metrics(self, inputs, preds):
+        """
+        Compute accuracy for each task
+        :param inputs: batch (dict)
+        :param preds: dict of predicted labels (encoded = integers)
+        """
         # Flatten all tokens of all input lines
         tokens = [w for seq in inputs["raw_words"] for w in seq]
 
@@ -354,7 +379,7 @@ class PieThunder(L.LightningModule):
             if task in ["lm_fwd", "lm_bwd"]:
                 le = self.multilabelencoder.word
                 # Flatten targets + Filter out sentences with only 1 word
-                trues_raw = [w for seq in inputs["word_ids"] for w in seq
+                trues_raw = [w for seq in inputs["raw_words"] for w in seq
                                if len(seq) > 1]
             else:
                 le = self.multilabelencoder.tasks[task]
@@ -448,13 +473,8 @@ class PieThunder(L.LightningModule):
         self.log_loss(total_loss, tasks_losses, "val")
 
         # Compute metrics
-        self.compute_metrics(batch, logits)
-
-        # Log metrics
-        self.log_metrics("val")
-
-        # Reset metrics
-        self._reset_metrics()
+        preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
+        self.compute_metrics(batch, preds)
 
         return total_loss
 
@@ -464,7 +484,45 @@ class PieThunder(L.LightningModule):
         metric_dict = self.metrics[metric_name][subset_name]
         self.task_scheduler.step(scores=metric_dict)
 
+        # Log metrics
+        self.log_metrics("val")
+
+        # Reset metrics
+        self._reset_metrics()
+
         super().on_validation_epoch_end()
+
+    def test_step(self, batch, batch_idx, dataloader_idx=0):  # TODO Debug
+        target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
+
+        # Pass through the model
+        logits = self.model(batch, target_tasks, use_lm=False)
+
+        # Compute loss
+        total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
+
+        # Log loss
+        self.log_loss(total_loss, tasks_losses, "test")
+
+        # Compute metrics
+        preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
+        self.compute_metrics(batch, preds)
+
+        # Decode predictions  # TODO Store/Log
+        preds = self.model.decode_preds(preds)
+
+        return total_loss
+
+    def on_test_epoch_end(self):
+        # Log metrics
+        self.log_metrics("test")
+
+        # Reset metrics
+        self._reset_metrics()
+
+        # TODO Store/log predictions ?
+
+        super().on_test_epoch_end()
 
     def predict_step(self, batch, batch_idx, dataloader_idx=0):
         # inputs, target_tasks = batch
