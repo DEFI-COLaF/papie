@@ -5,7 +5,7 @@ from piethunder.data.dataset.datamodule import PieDataModule
 
 
 def cli_main():
-    cli = PieCLI(PieThunder, PieDataModule)
+    PieCLI(PieThunder, PieDataModule)
 
 
 if __name__ == "__main__":

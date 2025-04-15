@@ -9,7 +9,8 @@ dependencies = [
   "lightning[pytorch-extra]>=2.5.0, <2.6.0",
   "torchmetrics>=1.6.1, <1.7.0",
   "torch>=2.5.0, <2.6.0",
-  "pytorch_optimizer>=3.3.4, <3.4.0"
+  "pytorch_optimizer>=3.3.4, <3.4.0",
+  "tensorboard>=2.19.0, <2.20.0"
 ]
 requires-python = ">=3.10"
 authors = [
@@ -34,5 +35,5 @@ classifiers = [
 [project.scripts]
 piethunder = "piethunder:piethunder"
 
-[tool.setuptools]
-packages = ["piethunder"]
+[tool.setuptools.packages.find]
+include = ["piethunder*"]

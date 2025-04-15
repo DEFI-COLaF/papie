@@ -63,7 +63,7 @@ class LabelEncoder(object):
             pad=True,
             eos=False,
             bos=False,
-            reserved=(),
+            reserved=(),  # FIXME Incompatible with loading from JSON if not empty
             **meta
     ):
 
@@ -397,7 +397,6 @@ class LabelEncoder(object):
                 'pad': self.pad,
                 'meta': self.meta,
                 'level': self.level,
-                'preprocessor': self.preprocessor,
                 'lower': self.lower,
                 'utfnorm': self.utfnorm,
                 'utfnorm_type': self.utfnorm_type,
@@ -407,7 +406,9 @@ class LabelEncoder(object):
                 'freqs': dict(self.freqs),
                 'table': dict(self.table),
                 'inverse_table': self.inverse_table,
-                'known_tokens': list(self.known_tokens)}
+                'known_tokens': list(self.known_tokens),
+                'fitted': self.fitted
+        }
 
     @classmethod
     def from_json(cls, obj):
@@ -417,13 +418,12 @@ class LabelEncoder(object):
                    drop_diacritics=obj.get('drop_diacritics', False),
                    utfnorm=obj.get('utfnorm', False),
                    utfnorm_type=obj.get('utfnorm_type', False),
-                   preprocessor=obj.get('preprocessor'),
                    name=obj['name'], meta=obj.get('meta', {}))
         inst.freqs = Counter(obj['freqs'])
         inst.table = dict(obj['table'])
         inst.inverse_table = list(obj['inverse_table'])
         inst.known_tokens = set(obj['known_tokens'])
-        inst.fitted = True
+        inst.fitted = obj.get('fitted', True)
 
         return inst
 
@@ -469,7 +469,7 @@ class MultiLabelEncoder(object):
             self.set_tasks(tasks)
 
         self.nsents = None
-        self.noise_strategies = sublekwargs["noise_strategies"] or {}
+        self.noise_strategies = sublekwargs.get("noise_strategies", {})
 
         self.known_tokens = None
         self.ambiguous_tokens = None
@@ -586,7 +586,7 @@ class MultiLabelEncoder(object):
             expand_mode=expand_mode,
             skip_fitted=skip_fitted)
 
-    def get_known_and_ambigous_tokens(self, train_reader):
+    def get_known_and_ambigous_tokens(self, train_reader):  # FIXME Typo
         """ Retrieve known and ambiguous token for all label encoders, for one dataset
 
         :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
@@ -603,7 +603,7 @@ class MultiLabelEncoder(object):
 
         return known, ambs
 
-    def set_known_and_ambigous_tokens(self, train_reader):
+    def set_known_and_ambigous_tokens(self, train_reader):  # FIXME Typo
         """Retrieve known and ambiguous token for all label encoders, for one dataset
 
         :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
@@ -655,11 +655,49 @@ class MultiLabelEncoder(object):
         return (word, char), tasks_dict
 
     def jsonify(self):
-        return {'word': self.word.jsonify(),
-                'char': self.char.jsonify(),
-                'tasks': {le.name: le.jsonify() for le in self.tasks.values()}}
+        return {
+            'word': self.word.jsonify(),
+            'char': self.char.jsonify(),
+            'tasks': {le.name: le.jsonify() for le in self.tasks.values()},
+            'nsents': self.nsents,
+            'noise_strategies': self.noise_strategies,
+            'known_tokens': sorted(self.known_tokens),
+            'ambiguous_tokens': sorted(self.ambiguous_tokens),
+            'known_targets': {task: set(labels) for task, labels in self.known_targets.items()}
+        }
 
     def save(self, path):
-        with open(path, 'w+') as f:
-            yaml.dump(self.jsonify(), f, Dumper=Dumper)
+        with open(path, 'w') as f:
+            json.dump(self.jsonify(), f)
 
+    @classmethod
+    def from_dict(cls, contents):
+        mle = cls([])
+
+        mle.word = LabelEncoder.from_json(contents["word"])
+        mle.char = LabelEncoder.from_json(contents["char"])
+
+        for task, le in contents["tasks"].items():
+            mle.tasks[task] = LabelEncoder.from_json(le)
+
+        mle.nsents = contents["nsents"]
+        mle.noise_strategies = contents["noise_strategies"]
+
+        mle.known_tokens = set(contents["known_tokens"])
+        mle.ambiguous_tokens = set(contents["ambiguous_tokens"])
+        mle.known_targets = contents["known_targets"]
+
+        return mle
+
+    @classmethod
+    def from_json(cls, path):
+        with open(path) as f:
+            contents = json.load(f)
+
+        return cls.from_dict(contents)
+
+    def __getstate__(self):
+        return self.jsonify()
+
+    def __setstate__(self, state):
+        self.__dict__ = MultiLabelEncoder.from_dict(state).__dict__

@@ -17,7 +17,7 @@ class PieDataModule(L.LightningDataModule):
             path_val,
             path_test,
             tasks: List[Task],
-            multilabelencoder: dict,
+            multilabelencoder: dict,  # TODO Dict or str (JSON path)
             dataset_params: dict,
             reader_params: dict,
             dataloader_hparams: dict
@@ -46,23 +46,40 @@ class PieDataModule(L.LightningDataModule):
         return subset_opts
 
     def prepare_data(self):
-        # Instantiate MultiLabelEncoder
-        self.multilabelencoder = MultiLabelEncoder(
-            tasks=list(self.tasks_dict.values()),
-            **self.multilabelencoder_opts
-        )
+        # Instantiate MultiLabelEncoder  # TODO Load existing if test/predict mode
+        mle_path = self.multilabelencoder_opts.get("path")
+        if mle_path and len(self.multilabelencoder_opts) == 1:  # Only option is "path"
+            assert mle_path.endswith(".json"),  \
+                f"Path to MultiLabelEncoder should have the .json extension"
+            if not os.path.exists(mle_path):
+                raise FileNotFoundError(f"MultiLabelEncoder JSON file not found: {mle_path}")
+            self.multilabelencoder = MultiLabelEncoder.from_json(mle_path)
+        else:
+            if mle_path:
+                del self.multilabelencoder_opts["path"]
+            self.multilabelencoder = MultiLabelEncoder(
+                tasks=list(self.tasks_dict.values()),
+                **self.multilabelencoder_opts
+            )
 
-        # Create vocabularies from the training data
-        train_ext = os.path.splitext(self.path_train)[1]
-        reader = ext_to_reader_class[train_ext](
-            self.path_train,
-            self.tasks_names,
-            **self.get_subset_opts(self.reader_params, "train")
-        )
-        self.multilabelencoder.fit_reader(reader)
+            # Create vocabularies from the training data
+            train_ext = os.path.splitext(self.path_train)[1]
+            reader = ext_to_reader_class[train_ext](
+                self.path_train,
+                self.tasks_names,
+                **self.get_subset_opts(self.reader_params, "train")
+            )
+            self.multilabelencoder.fit_reader(reader)
 
-        # Set known and ambiguous tokens
-        self.multilabelencoder.set_known_and_ambigous_tokens(reader)
+            # Set known and ambiguous tokens
+            self.multilabelencoder.set_known_and_ambigous_tokens(reader)
+
+        # Save MultiLabelEncoder to JSON
+        if mle_path and len(self.multilabelencoder_opts) > 1:
+            mle_dir = os.path.dirname(mle_path)
+            if mle_dir:
+                os.makedirs(mle_dir, exist_ok=True)
+            self.multilabelencoder.save(mle_path)
 
     def setup(self, stage: str):
         if stage == "fit":
@@ -89,7 +106,7 @@ class PieDataModule(L.LightningDataModule):
                 **self.get_subset_opts(self.reader_params, "val")
             )
 
-        elif stage == "predict":
+        elif stage == "test":
             # Get test dataset
             test_ext = os.path.splitext(self.path_test)[1]
             cls_dataset_test = ext_to_dataset_class[test_ext]
@@ -115,7 +132,7 @@ class PieDataModule(L.LightningDataModule):
             **self.get_subset_opts(self.dataloader_hparams, "val")
         )
 
-    def predict_dataloader(self):
+    def test_dataloader(self):
         return DataLoader(
             self.dataset_test,
             collate_fn=DataCollatorForPIE(self.multilabelencoder),

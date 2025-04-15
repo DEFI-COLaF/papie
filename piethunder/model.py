@@ -248,15 +248,17 @@ class PieThunder(L.LightningModule):
         )
 
         # Setup training schedulers
-        self.task_scheduler_monitor = task_scheduler_config.pop("monitor")
-        self.task_scheduler = TaskScheduler(list(self.tasks.values()), self.include_lm, **task_scheduler_config)
+        if task_scheduler_config:
+            self.task_scheduler_config = deepcopy(task_scheduler_config)
+            self.task_scheduler_monitor = self.task_scheduler_config.pop("monitor")
+            self.task_scheduler = TaskScheduler(list(self.tasks.values()), self.include_lm, **self.task_scheduler_config)
+        else:
+            self.task_scheduler_monitor = None
+            self.task_scheduler = None
         self.optimizer_config = optimizer_config
         self.lr_scheduler_config = lr_scheduler_config
 
         # Setup evaluation metrics
-        # self.known_tokens = known_tokens  # TODO Retrieve them from the multilabelencoder
-        # self.ambiguous_tokens = ambiguous_tokens
-        # self.known_targets = known_targets
         self.metrics = {}
 
         self.accuracy_all = {}
@@ -267,6 +269,8 @@ class PieThunder(L.LightningModule):
 
         self._configure_metrics()
 
+        # Save hyperparameters
+        self.save_hyperparameters()
     def _configure_metrics(self):
         if self.include_lm:
             num_classes = len(self.multilabelencoder.word)
@@ -330,7 +334,7 @@ class PieThunder(L.LightningModule):
 
         return return_dict
 
-    def compute_loss(self, batch, logits_dict, target_tasks):
+    def compute_loss(self, batch, logits_dict, target_tasks, skip_lm=False):
         # Compute loss for each task
         tasks_losses = {}
         for task in target_tasks:
@@ -342,7 +346,7 @@ class PieThunder(L.LightningModule):
                 if isinstance(decoder, LinearDecoder):
                     tasks_losses[task] = decoder.loss(logits_dict[task], target)
 
-        if self.include_lm:
+        if self.include_lm and not skip_lm:
             target_words = batch["word_ids"]
             # Mark word targets with indexes to ignore (PAD and UNK)
             index_pad = self.multilabelencoder.word.get_pad()
@@ -492,21 +496,21 @@ class PieThunder(L.LightningModule):
 
         super().on_validation_epoch_end()
 
-    def test_step(self, batch, batch_idx, dataloader_idx=0):  # TODO Debug
+    def test_step(self, batch, batch_idx, dataloader_idx=0):
         target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
 
         # Pass through the model
         logits = self.model(batch, target_tasks, use_lm=False)
 
         # Compute loss
-        total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
+        total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks, skip_lm=True)
 
         # Log loss
         self.log_loss(total_loss, tasks_losses, "test")
 
         # Compute metrics
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
-        self.compute_metrics(batch, preds)
+        self.compute_metrics(batch, deepcopy(preds))
 
         # Decode predictions  # TODO Store/Log
         preds = self.model.decode_preds(preds)
