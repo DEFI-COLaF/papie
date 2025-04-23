@@ -428,12 +428,13 @@ class PieThunder(L.LightningModule):
                 if known_targets and len(subset_unk_trg[0]):
                     self.accuracy_unk_targets[task](*subset_unk_trg)
 
-    def log_loss(self, total_loss, tasks_losses, prefix):
-        self.log(f"{prefix}_loss_total", total_loss)
+    def log_loss(self, total_loss, tasks_losses, prefix, batch_size, on_step=False, on_epoch=True, **log_kwargs):
+        log_kwargs = {"on_step": on_step, "on_epoch": on_epoch, **log_kwargs}
+        self.log(f"{prefix}_loss_total", total_loss, batch_size=batch_size, **log_kwargs)
         for task, loss in tasks_losses.items():
-            self.log(f"{prefix}_loss_{task}", loss)
+            self.log(f"{prefix}_loss_{task}", loss, batch_size=batch_size, **log_kwargs)
 
-    def log_metrics(self, prefix):
+    def log_metrics(self, prefix, on_step=False, on_epoch=True, **log_kwargs):
         metrics_dict = {}
         for metric_name, metric_dict in self.metrics.items():
             for subset_name, subset_dict in metric_dict.items():
@@ -441,7 +442,8 @@ class PieThunder(L.LightningModule):
                     score = task_metric.compute()
                     metric_full_name = f"{prefix}_{task_name}_{metric_name}_{subset_name}"
                     metrics_dict[metric_full_name] = score
-        self.log_dict(metrics_dict)
+        log_kwargs = {"on_step": on_step, "on_epoch": on_epoch, **log_kwargs}
+        self.log_dict(metrics_dict, **log_kwargs)
 
     def training_step(self, batch, batch_idx):
         # inputs, target_tasks = batch
@@ -460,7 +462,7 @@ class PieThunder(L.LightningModule):
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
 
         # Log loss
-        self.log_loss(total_loss, tasks_losses, "train")
+        self.log_loss(total_loss, tasks_losses, "train", len(batch["word_lengths"]))
 
         return total_loss
 
@@ -474,7 +476,7 @@ class PieThunder(L.LightningModule):
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
 
         # Log loss
-        self.log_loss(total_loss, tasks_losses, "val")
+        self.log_loss(total_loss, tasks_losses, "val", len(batch["word_lengths"]))
 
         # Compute metrics
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
@@ -506,7 +508,7 @@ class PieThunder(L.LightningModule):
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks, skip_lm=True)
 
         # Log loss
-        self.log_loss(total_loss, tasks_losses, "test")
+        self.log_loss(total_loss, tasks_losses, "test", len(batch["word_lengths"]))
 
         # Compute metrics
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)

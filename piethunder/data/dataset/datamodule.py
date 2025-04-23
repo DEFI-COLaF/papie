@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import List
 
@@ -8,6 +9,8 @@ from piethunder.data.label_encoder import MultiLabelEncoder
 from piethunder.utils.task import Task
 from piethunder.utils.torch_utils import pad_batch
 from . import ext_to_reader_class, ext_to_dataset_class
+
+logger = logging.getLogger(__name__)
 
 
 class PieDataModule(L.LightningDataModule):
@@ -46,17 +49,21 @@ class PieDataModule(L.LightningDataModule):
         return subset_opts
 
     def prepare_data(self):
-        # Instantiate MultiLabelEncoder  # TODO Load existing if test/predict mode
+        # Instantiate MultiLabelEncoder
         mle_path = self.multilabelencoder_opts.get("path")
-        if mle_path and len(self.multilabelencoder_opts) == 1:  # Only option is "path"
+        if mle_path and os.path.exists(mle_path):
             assert mle_path.endswith(".json"),  \
                 f"Path to MultiLabelEncoder should have the .json extension"
             if not os.path.exists(mle_path):
                 raise FileNotFoundError(f"MultiLabelEncoder JSON file not found: {mle_path}")
+            logger.info("Loading MultiLabelEncoder from JSON")
             self.multilabelencoder = MultiLabelEncoder.from_json(mle_path)
+        elif list(self.multilabelencoder_opts) == ["path"] and not os.path.exists(mle_path):
+            raise FileNotFoundError(f"MultiLabelEncoder JSON file not found: {mle_path}")
         else:
             if mle_path:
                 del self.multilabelencoder_opts["path"]
+            logger.info("Building MultiLabelEncoder")
             self.multilabelencoder = MultiLabelEncoder(
                 tasks=list(self.tasks_dict.values()),
                 **self.multilabelencoder_opts
@@ -75,7 +82,8 @@ class PieDataModule(L.LightningDataModule):
             self.multilabelencoder.set_known_and_ambigous_tokens(reader)
 
         # Save MultiLabelEncoder to JSON
-        if mle_path and len(self.multilabelencoder_opts) > 1:
+        if mle_path and not os.path.exists(mle_path):
+            logger.info(f"Saving MultiLabelEncoder to file ({mle_path})")
             mle_dir = os.path.dirname(mle_path)
             if mle_dir:
                 os.makedirs(mle_dir, exist_ok=True)
