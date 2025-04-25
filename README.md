@@ -1,4 +1,4 @@
-# PIE-THUNDER: An experimental PyTorch-Lightning framework to experiment based on PIE main features
+# PIE-THUNDER: Experimental codebase - PIE under PyTorch-Lightning
 
 This repo aims at:
 - porting the main features of [PIE](https://github.com/emanjavacas/pie) (esp. its architecture) to PyTorch Lightning
