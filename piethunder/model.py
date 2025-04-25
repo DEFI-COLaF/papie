@@ -1,3 +1,5 @@
+import json
+import os
 from copy import deepcopy
 
 import lightning as L
@@ -514,10 +516,14 @@ class PieThunder(L.LightningModule):
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
         self.compute_metrics(batch, deepcopy(preds))
 
-        # Decode predictions  # TODO Store/Log
-        preds = self.model.decode_preds(preds)
+        # Decode predictions
+        self.preds[batch_idx] = (self.model.decode_preds(preds), batch)
 
         return total_loss
+
+    def on_test_epoch_start(self):
+        super().on_test_start()
+        self.preds = {}
 
     def on_test_epoch_end(self):
         # Log metrics
@@ -526,7 +532,21 @@ class PieThunder(L.LightningModule):
         # Reset metrics
         self._reset_metrics()
 
-        # TODO Store/log predictions ?
+        # Save preds to file (JSON)
+        results_path = os.path.join(self.trainer.default_root_dir, f"results.json")  # TODO Make it customizable
+        results_dict = {"tasks": {}}
+        for task in self.tasks.keys():
+            results_dict["tasks"][task] = {"preds": [], "trues": [], "tokens": []}
+            for batch_idx in sorted(self.preds.keys()):
+                batch_preds, batch_refs = self.preds[batch_idx]
+                for pred, ref_labels, ref_tokens in zip(
+                        batch_preds[task], batch_refs["raw_tasks"][task], batch_refs["raw_words"]
+                ):
+                    results_dict["tasks"][task]["preds"].extend(pred)
+                    results_dict["tasks"][task]["trues"].extend(ref_labels)
+                    results_dict["tasks"][task]["tokens"].extend(ref_tokens)
+        with open(results_path, "w") as f:
+            json.dump(results_dict, f)
 
         super().on_test_epoch_end()
 
