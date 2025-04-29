@@ -20,7 +20,7 @@ class PieDataModule(L.LightningDataModule):
             path_val,
             path_test,
             tasks: List[Task],
-            multilabelencoder: dict,  # TODO Dict or str (JSON path)
+            multilabelencoder: dict,
             dataset_params: dict,
             reader_params: dict,
             dataloader_hparams: dict

@@ -273,6 +273,7 @@ class PieThunder(L.LightningModule):
 
         # Save hyperparameters
         self.save_hyperparameters()
+
     def _configure_metrics(self):
         if self.include_lm:
             num_classes = len(self.multilabelencoder.word)
@@ -298,7 +299,7 @@ class PieThunder(L.LightningModule):
             }
         }
 
-    def _reset_metrics(self):  # TODO Apply at the end of each (training/validation) epoch
+    def _reset_metrics(self):
         for metric_name, metric_dict in self.metrics.items():
             for subset_name, subset_dict in metric_dict.items():
                 for task_name, task_metric in subset_dict.items():
