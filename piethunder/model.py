@@ -261,6 +261,7 @@ class PieThunder(L.LightningModule):
         self.lr_scheduler_config = lr_scheduler_config
 
         # Setup evaluation metrics
+        self.losses = {}
         self.metrics = {}
 
         self.accuracy_all = {}
@@ -477,6 +478,7 @@ class PieThunder(L.LightningModule):
 
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
+        self.losses = tasks_losses
 
         # Log loss
         self.log_loss(total_loss, tasks_losses, "val", len(batch["word_lengths"]))
@@ -489,8 +491,13 @@ class PieThunder(L.LightningModule):
 
     def on_validation_epoch_end(self):
         # Update task_scheduler
-        metric_name, subset_name = self.task_scheduler_monitor.split("_")
-        metric_dict = self.metrics[metric_name][subset_name]
+        if self.task_scheduler_monitor == "loss":
+            metric_dict = self.losses
+        else:
+            metric_name, subset_name = self.task_scheduler_monitor.split("_")
+            metric_dict = self.metrics[metric_name][subset_name]
+            if self.include_lm:
+                metric_dict.update({"lm_fwd": self.losses["lm_fwd"], "lm_bwd": self.losses["lm_bwd"]})
         self.task_scheduler.step(scores=metric_dict)
 
         # Log metrics
