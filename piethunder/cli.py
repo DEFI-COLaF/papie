@@ -3,6 +3,9 @@ from typing import List
 from lightning.pytorch.cli import LightningCLI, LightningArgumentParser, ArgsType
 
 from piethunder.utils.task import Task
+from piethunder.model import PieThunder
+from piethunder.data.dataset.datamodule import PieDataModule
+
 
 
 class PieCLI(LightningCLI):
@@ -27,3 +30,11 @@ class PieCLI(LightningCLI):
     def _add_instantiators(self):
         # This is a (temporary ?) fix to save multilabelencoder in the model hyperparameters logs (https://github.com/Lightning-AI/pytorch-lightning/issues/20311)
         pass
+
+
+def cli_main():
+    PieCLI(PieThunder, PieDataModule)
+
+
+if __name__ == "__main__":
+    cli_main()

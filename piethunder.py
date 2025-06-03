@@ -1,11 +1,6 @@
+#!/usr/bin/env python3
 """Main script to run piethunder"""
-from piethunder.cli import PieCLI
-from piethunder.model import PieThunder
-from piethunder.data.dataset.datamodule import PieDataModule
-
-
-def cli_main():
-    PieCLI(PieThunder, PieDataModule)
+from piethunder.cli import cli_main
 
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ classifiers = [
 ]
 
 [project.scripts]
-piethunder = "piethunder:piethunder"
+piethunder = "piethunder.cli:cli_main"
 
 [tool.setuptools.packages.find]
 include = ["piethunder*"]
