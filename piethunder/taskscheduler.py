@@ -31,7 +31,7 @@ class TaskScheduler(object):
             self.tasks['lm_bwd'] = lm_schedule
             self.tasks['lm_fwd']['target'] = self.is_pretraining
 
-        # Remove target task - loss weight won't change
+        # Remove target task - loss weight is not meant to change
         if not self.is_pretraining:
             del self.tasks[target_task]
 

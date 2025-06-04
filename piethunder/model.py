@@ -296,6 +296,7 @@ class PieThunder(L.LightningModule):
                 "all": self.accuracy_all,
                 "known": self.accuracy_known,
                 "unknown": self.accuracy_unk,
+                "ambiguous": self.accuracy_amb,
                 "unknown_targets": self.accuracy_unk_targets
             }
         }
@@ -495,7 +496,7 @@ class PieThunder(L.LightningModule):
             metric_dict = self.losses
         else:
             metric_name, subset_name = self.task_scheduler_monitor.split("_")
-            metric_dict = self.metrics[metric_name][subset_name]
+            metric_dict = deepcopy(self.metrics[metric_name][subset_name])
             if self.include_lm:
                 metric_dict.update({"lm_fwd": self.losses["lm_fwd"], "lm_bwd": self.losses["lm_bwd"]})
         self.task_scheduler.step(scores=metric_dict)
