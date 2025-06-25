@@ -414,7 +414,7 @@ class PieThunder(L.LightningModule):
                 subsets = metrics.split_known_unk_amb(
                     preds[task], trues_encoded, trues_raw, tokens,
                     self.multilabelencoder.known_tokens,
-                    self.multilabelencoder.ambiguous_tokens,
+                    self.multilabelencoder.ambiguous_tokens[task],
                     known_targets
                 )
                 if known_targets:

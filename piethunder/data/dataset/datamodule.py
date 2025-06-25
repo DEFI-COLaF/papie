@@ -79,7 +79,7 @@ class PieDataModule(L.LightningDataModule):
             self.multilabelencoder.fit_reader(reader)
 
             # Set known and ambiguous tokens
-            self.multilabelencoder.set_known_and_ambigous_tokens(reader)
+            self.multilabelencoder.set_known_and_ambiguous_tokens(reader)
 
         # Save MultiLabelEncoder to JSON
         if mle_path and not os.path.exists(mle_path):

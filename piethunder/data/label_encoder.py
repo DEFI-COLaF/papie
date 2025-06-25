@@ -472,8 +472,8 @@ class MultiLabelEncoder(object):
         self.noise_strategies = sublekwargs.get("noise_strategies", {})
 
         self.known_tokens = None
-        self.ambiguous_tokens = None
-        self.known_targets = {}  # TODO Add method to compute them
+        self.ambiguous_tokens = {}
+        self.known_targets = {}
 
     @property
     def all_label_encoders(self):
@@ -586,8 +586,8 @@ class MultiLabelEncoder(object):
             expand_mode=expand_mode,
             skip_fitted=skip_fitted)
 
-    def get_known_and_ambigous_tokens(self, train_reader):  # FIXME Typo
-        """ Retrieve known and ambiguous token for all label encoders, for one dataset
+    def set_known_and_ambiguous_tokens(self, train_reader):
+        """Retrieves known and ambiguous token for all label encoders, for one dataset
 
         :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
         :return: Known set of tokens, ambiguous token par task (Dict[task, Set[str])
@@ -600,16 +600,12 @@ class MultiLabelEncoder(object):
                 for tok, true in zip(inp, le.preprocess(tasks[task_name])):
                     ambs[task_name][tok][true] += 1
         ambs = {t: set(tok for tok in ambs[t] if len(ambs[t][tok]) > 1) for t in ambs}
+        # TODO Store known targets as well
+
+        self.known_tokens = known
+        self.ambiguous_tokens = ambs
 
         return known, ambs
-
-    def set_known_and_ambigous_tokens(self, train_reader):  # FIXME Typo
-        """Retrieve known and ambiguous token for all label encoders, for one dataset
-
-        :param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
-        :return: Known set of tokens, ambiguous token par task (Dict[task, Set[str])
-        """
-        self.known_tokens, self.ambiguous_tokens = self.get_known_and_ambigous_tokens(train_reader)
 
     def transform(self, sents: Union[List[Sentence], List[Tuple[Sentence, DictGT]]]):
         """
@@ -662,7 +658,7 @@ class MultiLabelEncoder(object):
             'nsents': self.nsents,
             'noise_strategies': self.noise_strategies,
             'known_tokens': sorted(self.known_tokens),
-            'ambiguous_tokens': sorted(self.ambiguous_tokens),
+            'ambiguous_tokens': {task: sorted(tokens) for task, tokens in self.ambiguous_tokens.items()},
             'known_targets': {task: set(labels) for task, labels in self.known_targets.items()}
         }
 
@@ -684,7 +680,7 @@ class MultiLabelEncoder(object):
         mle.noise_strategies = contents["noise_strategies"]
 
         mle.known_tokens = set(contents["known_tokens"])
-        mle.ambiguous_tokens = set(contents["ambiguous_tokens"])
+        mle.ambiguous_tokens = {task: set(tokens) for task, tokens in contents["ambiguous_tokens"].items()}
         mle.known_targets = contents["known_targets"]
 
         return mle
