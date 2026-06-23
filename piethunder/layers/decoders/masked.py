@@ -88,6 +88,7 @@ class MaskedCharacterDecoder(nn.Module):
                  n_refinement_steps=3,
                  label_smoothing=0.1,
                  pad_loss_weight=0.1,
+                 use_length_head=True,
                  max_off=10,
                  length_weight=1.0,
                  length_weight_end=0.3,
@@ -105,6 +106,7 @@ class MaskedCharacterDecoder(nn.Module):
         self.full_mask_start = full_mask_start
         self.n_refinement_steps = n_refinement_steps
         self.label_smoothing = label_smoothing
+        self.use_length_head = use_length_head
         self.max_off = max_off
         self.length_weight = length_weight
         self.length_weight_end = length_weight_end
@@ -139,12 +141,19 @@ class MaskedCharacterDecoder(nn.Module):
         self.proj = nn.Linear(hidden_size, len(label_encoder))
 
         # Source-conditioned length head: pooled source word state (+ optional
-        # sentence context) -> offset class in [-max_off, +max_off].
+        # sentence context) -> offset class in [-max_off, +max_off]. Optional
+        # (``use_length_head``): when disabled, termination falls back to the
+        # masked-LM <eos>/<pad> supervision and a full-width all-<mask> slate at
+        # inference -- the ablation that tests whether pad/eos learning alone is
+        # enough without an explicit length signal.
         self.n_length_classes = 2 * max_off + 1
-        self.length_head = nn.Sequential(
-            nn.Linear(hidden_size + context_dim, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, self.n_length_classes))
+        if use_length_head:
+            self.length_head = nn.Sequential(
+                nn.Linear(hidden_size + context_dim, hidden_size),
+                nn.ReLU(),
+                nn.Linear(hidden_size, self.n_length_classes))
+        else:
+            self.length_head = None
 
         # set during forward(), consumed by loss() -- keeps loss(logits, targets)
         # signature-compatible with AttentionalDecoder.loss
@@ -164,9 +173,10 @@ class MaskedCharacterDecoder(nn.Module):
         initialization.init_linear(self.source_proj)
         if self.context_proj is not None:
             initialization.init_linear(self.context_proj)
-        for m in self.length_head:
-            if isinstance(m, nn.Linear):
-                initialization.init_linear(m)
+        if self.length_head is not None:
+            for m in self.length_head:
+                if isinstance(m, nn.Linear):
+                    initialization.init_linear(m)
 
     # -- curriculum ----------------------------------------------------------
 
@@ -340,9 +350,12 @@ class MaskedCharacterDecoder(nn.Module):
         tgt_key_padding_mask = ~valid.t()
         memory_key_padding_mask = ~torch_utils.make_length_mask(src_lengths)
 
-        self._last_length_logits = self._predict_lengths(enc_outs, src_lengths, context)
-        self._last_gold_lengths = lengths
-        self._last_src_lengths = src_lengths
+        if self.use_length_head:
+            self._last_length_logits = self._predict_lengths(enc_outs, src_lengths, context)
+            self._last_gold_lengths = lengths
+            self._last_src_lengths = src_lengths
+        else:
+            self._last_length_logits = None
 
         return self._decode(input_tokens, enc_outs, tgt_key_padding_mask,
                             memory_key_padding_mask, context=context)
@@ -412,13 +425,20 @@ class MaskedCharacterDecoder(nn.Module):
         batch = enc_outs.size(1)
         device = enc_outs.device
 
-        # length head -> per-word slot count
-        length_logits = self._predict_lengths(enc_outs, lengths, context)
-        offset = length_logits.argmax(-1) - self.max_off
-        pred_len = (lengths + offset).clamp(1, L)
+        if self.use_length_head:
+            # length head -> per-word slot count; freeze the tail past it
+            length_logits = self._predict_lengths(enc_outs, lengths, context)
+            offset = length_logits.argmax(-1) - self.max_off
+            pred_len = (lengths + offset).clamp(1, L)
+            valid = self._valid_mask(pred_len)  # (L, batch) bool
+            tgt_key_padding_mask = ~valid.t()
+        else:
+            # no length signal: every slot is active, all masked; termination is
+            # read off the decoded <eos>/<pad> after refinement (see below).
+            pred_len = None
+            valid = torch.ones(L, batch, dtype=torch.bool, device=device)
+            tgt_key_padding_mask = None
 
-        valid = self._valid_mask(pred_len)  # (L, batch) bool
-        tgt_key_padding_mask = ~valid.t()
         memory_key_padding_mask = ~torch_utils.make_length_mask(lengths)
 
         tokens = torch.full((L, batch), pad, dtype=torch.int64, device=device)
@@ -442,7 +462,13 @@ class MaskedCharacterDecoder(nn.Module):
 
         hyps, scores = [], []
         for i in range(batch):
-            n = int(pred_len[i].item())
+            if pred_len is not None:
+                n = int(pred_len[i].item())
+            else:
+                # termination = first decoded <eos>/<pad>; whole slate otherwise
+                term = (tokens[:, i] == eos) | (tokens[:, i] == pad)
+                nz = torch.nonzero(term)
+                n = int(nz[0].item()) if nz.numel() else L
             seq = tokens[:n, i].tolist()
             hyps.append(self.label_encoder.stringify(seq))
             scores.append(float(confidences[:max(n, 1), i].mean().item()))

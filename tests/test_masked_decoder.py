@@ -32,7 +32,7 @@ MAX_OFF = 5
 
 def make_decoder(le, context_dim=0, num_layers=1, num_heads=2,
                   mask_ratio=0.3, full_mask_probability=0.2, n_refinement_steps=2,
-                  curriculum=False, max_off=MAX_OFF):
+                  curriculum=False, max_off=MAX_OFF, use_length_head=True):
     # curriculum defaults off in tests: with it on, full_mask_probability only
     # takes effect after update_curriculum() runs (the constructor value is the
     # ramp *end*), which would make these unit tests non-deterministic.
@@ -40,7 +40,8 @@ def make_decoder(le, context_dim=0, num_layers=1, num_heads=2,
         le, IN_DIM, HIDDEN_SIZE, context_dim=context_dim,
         max_lemma_len=MAX_LEMMA_LEN, num_layers=num_layers, num_heads=num_heads,
         mask_ratio=mask_ratio, full_mask_probability=full_mask_probability,
-        n_refinement_steps=n_refinement_steps, curriculum=curriculum, max_off=max_off)
+        n_refinement_steps=n_refinement_steps, curriculum=curriculum, max_off=max_off,
+        use_length_head=use_length_head)
 
 
 def make_enc_outs(batch=len(WORDS), max_char_len=6):
@@ -413,6 +414,35 @@ def test_mask_token_roundtrip_through_json():
     le2 = LabelEncoder.from_json(obj)
     assert le2.mask == constants.MASK
     assert le2.get_mask() == le.get_mask()
+
+
+# -- ablation: length head disabled (pad/eos-only termination) --
+
+def test_no_length_head_skips_length_loss():
+    le = make_label_encoder()
+    dec = make_decoder(le, use_length_head=False)
+    assert dec.length_head is None
+
+    targets, lengths = make_batch(le)
+    enc_outs, src_lengths = make_enc_outs()
+    logits = dec(targets, lengths, enc_outs, src_lengths)
+    assert dec._last_length_logits is None  # no length term in the loss
+    loss = dec.loss(logits, targets)
+    assert torch.isfinite(loss)
+
+
+def test_no_length_head_predicts_full_width_and_terminates():
+    le = make_label_encoder()
+    dec = make_decoder(le, use_length_head=False)
+    dec.eval()
+    enc_outs, src_lengths = make_enc_outs()
+    with torch.no_grad():
+        hyps, scores = dec.predict_max(enc_outs, src_lengths)
+    assert len(hyps) == len(WORDS)
+    assert len(scores) == len(WORDS)
+    # stringify returns a token list, truncated at <eos>/<pad> -> never longer
+    # than the full slate
+    assert all(len(h) <= MAX_LEMMA_LEN for h in hyps)
 
 
 # -- non-regression: existing <mask>-less (attentional) configs unaffected --

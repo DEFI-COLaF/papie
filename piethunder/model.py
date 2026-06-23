@@ -144,6 +144,7 @@ class PIEModel(nn.Module):
                         n_refinement_steps=task.get('n_refinement_steps', 3),
                         label_smoothing=task.get('label_smoothing', 0.1),
                         pad_loss_weight=task.get('pad_loss_weight', 0.1),
+                        use_length_head=task.get('use_length_head', True),
                         max_off=task.get('length_max_off', 10),
                         length_weight=task.get('length_weight', 1.0),
                         length_weight_end=task.get('length_weight_end', 0.3),
