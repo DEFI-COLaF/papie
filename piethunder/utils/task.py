@@ -28,6 +28,7 @@ class Task:
     label_smoothing: float = 0.1
     pad_loss_weight: float = 0.1
     # source-conditioned length head + masking/length curriculum
+    use_length_head: bool = True
     length_max_off: int = 10
     length_weight: float = 1.0
     length_weight_end: float = 0.3
