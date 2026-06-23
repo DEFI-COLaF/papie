@@ -6,6 +6,7 @@ from collections import OrderedDict
 from copy import deepcopy
 
 import lightning as L
+from lightning.pytorch.loggers import TensorBoardLogger
 from torchmetrics.classification import Accuracy
 
 import torch
@@ -19,7 +20,7 @@ from piethunder.utils import torch_utils
 from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
-from piethunder.layers.decoders import LinearDecoder, AttentionalDecoder
+from piethunder.layers.decoders import LinearDecoder, AttentionalDecoder, MaskedCharacterDecoder
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
 
@@ -123,6 +124,25 @@ class PIEModel(nn.Module):
                         label_encoder.tasks[tname], cemb_dim,
                         self.cemb.embedding_dim, context_dim=context_dim,
                         num_layers=cemb_layers, cell=rnn_cell, dropout=self.dropout)
+                elif task['decoder'].lower() == 'masked':
+                    context_dim = 0
+                    if task['context'].lower() == 'sentence':
+                        context_dim = sent_hidden_size * 2  # bidirectional encoder
+                    elif task['context'].lower() == 'word':
+                        context_dim = wemb_dim
+                    elif task['context'].lower() == 'both':
+                        context_dim = sent_hidden_size * 2 + wemb_dim
+                    decoder = MaskedCharacterDecoder(
+                        label_encoder.tasks[tname], cemb_dim,
+                        self.cemb.embedding_dim, context_dim=context_dim,
+                        max_lemma_len=task.get('max_lemma_len', 20),
+                        num_layers=task.get('mask_decoder_num_layers', 2),
+                        num_heads=task.get('mask_decoder_num_heads', 4),
+                        mask_ratio=task.get('mask_ratio', 0.3),
+                        full_mask_probability=task.get('full_mask_probability', 0.2),
+                        n_refinement_steps=task.get('n_refinement_steps', 3),
+                        label_smoothing=task.get('label_smoothing', 0.1),
+                        dropout=self.dropout)
                 elif task['decoder'].lower() == 'crf':
                     raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
                 elif task['decoder'].lower() == 'linear':
@@ -200,9 +220,9 @@ class PIEModel(nn.Module):
             # outs = F.dropout(outs, p=0, training=self.training)
             decoder = self.decoders[task]
             if self.tasks[task]['level'].lower() == 'char':
-                # Teacher-forced logits for the attentional (lemma) decoder.
+                # Teacher-forced logits for the attentional/masked (lemma) decoder.
                 # Needs the gold target char sequence, hence the full batch.
-                if isinstance(decoder, AttentionalDecoder):
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
                     target = inputs["tasks_encoded"][task]
                     length = inputs["tasks_lengths"][task]
                     cemb_outs_d = F.dropout(
@@ -297,17 +317,20 @@ class PIEModel(nn.Module):
                 else:
                     raise NotImplementedError
             else:  # char-level (teacher-forced argmax; for eval/metrics only)
-                if isinstance(decoder, AttentionalDecoder):
-                    # logits: (seq_len x batch_words x vocab); forward dropped <bos>
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
+                    # logits: (seq_len x batch_words x vocab); AttentionalDecoder's
+                    # forward dropped <bos> (hence the -1 offset below),
+                    # MaskedCharacterDecoder predicts every position (no offset).
                     scores, ids = torch.max(F.softmax(logits, dim=-1), dim=-1)
                     scores, ids = scores.transpose(0, 1), ids.transpose(0, 1)
                     lengths = inputs.get("tasks_lengths", {}).get(task)
                     le = self.label_encoder.tasks[task]
+                    offset = 1 if isinstance(decoder, AttentionalDecoder) else 0
                     hyps, prob = [], []
                     for i in range(ids.size(0)):
                         seq = ids[i]
                         if lengths is not None:
-                            seq = seq[:max(int(lengths[i]) - 1, 0)]
+                            seq = seq[:max(int(lengths[i]) - offset, 0)]
                         seq = seq.tolist()
                         hyps.append(le.inverse_transform(seq) if decode else seq)
                         prob.append(scores[i].tolist())
@@ -338,7 +361,7 @@ class PIEModel(nn.Module):
                 else:
                     raise NotImplementedError
             else:  # char-level: join per-word char ids into strings
-                if isinstance(decoder, AttentionalDecoder):
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
                     le = self.label_encoder.tasks[task]
                     decoded_preds[task] = [''.join(le.inverse_transform(seq))
                                            for seq in preds]
@@ -508,6 +531,12 @@ class PIEModel(nn.Module):
                         getattr(decoder, sub), f"{module_name}.{sub}")
                     model_params_loaded.extend(
                         [f"{module_name}.{sub}.{p}" for p in params_updated])
+            elif isinstance(decoder, MaskedCharacterDecoder):
+                warnings.warn(
+                    f"Warm-starting MaskedCharacterDecoder ('{tname}') from a "
+                    f"pretrained checkpoint is not implemented; leaving "
+                    f"'{module_name}' at its fresh initialization.")
+                continue
             else:
                 raise NotImplementedError(
                     f"Can only warm-start Linear/Attentional decoders "
@@ -529,12 +558,14 @@ class PieThunder(L.LightningModule):
             model_config: dict,
             task_scheduler_config: dict,
             optimizer_config: dict,
-            lr_scheduler_config: dict
+            lr_scheduler_config: dict,
+            sample_log_n: int = 20
     ):
         super().__init__()
         self.multilabelencoder = multilabelencoder
         self.tasks = tasks_dict
         self.include_lm = include_lm
+        self.sample_log_n = sample_log_n
 
         self.model = PIEModel(
             label_encoder=multilabelencoder,
@@ -602,6 +633,9 @@ class PieThunder(L.LightningModule):
                             if task['level'].lower() == 'char']
         self._char_correct = {t: 0 for t in self._char_tasks}
         self._char_total = {t: 0 for t in self._char_tasks}
+        # (form, gold, pred) triples, capped at `sample_log_n` per epoch, for
+        # the TensorBoard sample table (see _log_char_samples).
+        self._char_samples = {t: [] for t in self._char_tasks}
 
     def _eval_char_tasks(self, batch):
         """Free-running (autoregressive) decode of char tasks and accumulate
@@ -613,13 +647,16 @@ class PieThunder(L.LightningModule):
                   ("word_ids", "word_lengths", "char_ids", "char_lengths")}
         with torch.inference_mode():
             preds = self.model.predict(inputs, self._char_tasks, return_probs=False)
+        forms = [w for seq in batch["raw_words"] for w in seq]
         for t in self._char_tasks:
             le = self.multilabelencoder.tasks[t]
             gold = [lab for seq in batch["raw_tasks"][t] for lab in seq]
             gold = le.preprocess(gold)  # match the form the model is trained to emit
-            for h, g in zip(preds[t], gold):
+            for form, h, g in zip(forms, preds[t], gold):
                 self._char_total[t] += 1
                 self._char_correct[t] += int(h == g)
+                if len(self._char_samples[t]) < self.sample_log_n:
+                    self._char_samples[t].append((form, g, h))
 
     def _log_char_accuracy(self, prefix):
         for t in self._char_tasks:
@@ -628,6 +665,29 @@ class PieThunder(L.LightningModule):
             self.log(f"{prefix}_{t}_accuracy_all", acc, prog_bar=True)
             self._char_correct[t] = 0
             self._char_total[t] = 0
+
+    def _log_char_samples(self, prefix):
+        """Log a small table of (form, gold lemma, predicted lemma) to
+        TensorBoard, so prediction quality can be inspected directly rather
+        than only through the aggregate word-level accuracy."""
+        if not self._char_tasks:
+            return
+
+        tb_logger = next(
+            (lg for lg in self.trainer.loggers if isinstance(lg, TensorBoardLogger)),
+            None)
+
+        for t in self._char_tasks:
+            samples = self._char_samples[t]
+            if tb_logger is not None and samples:
+                lines = ["| form | gold | pred | match |", "|---|---|---|---|"]
+                for form, gold, pred in samples:
+                    match = "yes" if gold == pred else "no"
+                    lines.append(f"| {form} | {gold} | {pred} | {match} |")
+                tb_logger.experiment.add_text(
+                    f"{prefix}_{t}_samples", "\n".join(lines),
+                    global_step=self.current_epoch)
+            self._char_samples[t] = []
 
     def _reset_metrics(self):
         for metric_name, metric_dict in self.metrics.items():
@@ -674,7 +734,7 @@ class PieThunder(L.LightningModule):
             decoder = self.model.decoders[task]
             target = batch["tasks_encoded"][task]
             if self.tasks[task]['level'].lower() == 'char':
-                if isinstance(decoder, AttentionalDecoder):
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
                     tasks_losses[task] = decoder.loss(logits_dict[task], target)
                 else:
                     raise NotImplementedError
@@ -849,6 +909,7 @@ class PieThunder(L.LightningModule):
         # Log metrics
         self.log_metrics("val")
         self._log_char_accuracy("val")
+        self._log_char_samples("val")
 
         # Reset metrics
         self._reset_metrics()
@@ -886,6 +947,7 @@ class PieThunder(L.LightningModule):
         # Log metrics
         self.log_metrics("test")
         self._log_char_accuracy("test")
+        self._log_char_samples("test")
 
         # Reset metrics
         self._reset_metrics()

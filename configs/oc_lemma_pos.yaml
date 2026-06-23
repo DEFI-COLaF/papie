@@ -117,6 +117,7 @@ trainer:
         min_delta: 0.0001
         patience: 5
         check_finite: true
+        verbose: true
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       # select the best lemmatizer by word-level lemma accuracy on dev
       init_args:
