@@ -149,6 +149,9 @@ class PIEModel(nn.Module):
                         length_weight=task.get('length_weight', 1.0),
                         length_weight_end=task.get('length_weight_end', 0.3),
                         curriculum=task.get('curriculum', True),
+                        copy_init=task.get('copy_init', False),
+                        copy_init_prob=task.get('copy_init_prob', 0.5),
+                        length_beam=task.get('length_beam', 1),
                         dropout=self.dropout)
                 elif task['decoder'].lower() == 'crf':
                     raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
@@ -206,6 +209,25 @@ class PIEModel(nn.Module):
         if self.cemb is not None and hasattr(self.cemb, 'disable_cache'):
             self.cemb.disable_cache()
 
+    def _source_ids(self, task, char):
+        """Translate source char ids (input ``char`` vocab) into the per-task
+        (lemma) vocab, index-aligned to ``cemb_outs``, for the masked decoder's
+        copy-init. Cached per task; built by matching symbols across the two
+        LabelEncoders (unknown source chars -> the lemma <unk>)."""
+        cache = getattr(self, "_char2lemma_cache", None)
+        if cache is None:
+            cache = self._char2lemma_cache = {}
+        table = cache.get(task)
+        if table is None:
+            src_le = self.label_encoder.char
+            tgt_le = self.label_encoder.tasks[task]
+            unk = tgt_le.get_unk()
+            table = torch.tensor(
+                [tgt_le.table.get(sym, unk) for sym in src_le.inverse_table],
+                dtype=torch.int64)
+            cache[task] = table
+        return table.to(char.device)[char]
+
     def forward(self, inputs, target_tasks, use_lm=False):
         word = inputs["word_ids"]
         wlen = inputs["word_lengths"]
@@ -236,8 +258,11 @@ class PIEModel(nn.Module):
                         cemb_outs, p=self.dropout, training=self.training)
                     context = get_context(
                         outs, wemb, wlen, self.tasks[task]['context'])
+                    extra = {}
+                    if getattr(decoder, "copy_init", False):
+                        extra["source_ids"] = self._source_ids(task, char)
                     logits[task] = decoder(
-                        target, length, cemb_outs_d, clen, context=context)
+                        target, length, cemb_outs_d, clen, context=context, **extra)
                 else:
                     raise NotImplementedError
             else:  # "token"
@@ -288,7 +313,11 @@ class PIEModel(nn.Module):
                 decoder = self.decoders[task]
                 outs = enc_outs[self.tasks[task]['layer']]
                 context = get_context(outs, wemb, wlen, self.tasks[task]['context'])
-                hyps, prob = decoder.predict_max(cemb_outs, clen, context=context)
+                extra = {}
+                if getattr(decoder, "copy_init", False):
+                    extra["source_ids"] = self._source_ids(task, char)
+                hyps, prob = decoder.predict_max(
+                    cemb_outs, clen, context=context, **extra)
                 # stringify() returns the list of char tokens; join into a string
                 hyps = [''.join(hyp) for hyp in hyps]
                 preds[task] = hyps

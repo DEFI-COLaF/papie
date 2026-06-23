@@ -445,6 +445,68 @@ def test_no_length_head_predicts_full_width_and_terminates():
     assert all(len(h) <= MAX_LEMMA_LEN for h in hyps)
 
 
+# -- copy-init (source-seeded round 0) --
+
+def test_copy_init_forward_and_predict():
+    le = make_label_encoder()
+    dec = MaskedCharacterDecoder(
+        le, IN_DIM, HIDDEN_SIZE, max_lemma_len=MAX_LEMMA_LEN, num_layers=1,
+        num_heads=2, n_refinement_steps=2, curriculum=False, max_off=MAX_OFF,
+        copy_init=True, copy_init_prob=1.0)
+    targets, lengths = make_batch(le)
+    enc_outs, src_lengths = make_enc_outs()
+    source_ids = torch.randint(0, len(le), (enc_outs.size(0), len(WORDS)))
+
+    logits = dec(targets, lengths, enc_outs, src_lengths, source_ids=source_ids)
+    assert torch.isfinite(dec.loss(logits, targets))
+
+    dec.eval()
+    with torch.no_grad():
+        hyps, scores = dec.predict_max(enc_outs, src_lengths, source_ids=source_ids)
+    assert len(hyps) == len(WORDS)
+
+
+def test_copy_init_without_source_ids_falls_back_to_mask():
+    # copy_init on but no source_ids -> must not crash; behaves like mask seed.
+    le = make_label_encoder()
+    dec = MaskedCharacterDecoder(
+        le, IN_DIM, HIDDEN_SIZE, max_lemma_len=MAX_LEMMA_LEN, num_layers=1,
+        num_heads=2, n_refinement_steps=2, curriculum=False, max_off=MAX_OFF,
+        copy_init=True)
+    dec.eval()
+    enc_outs, src_lengths = make_enc_outs()
+    with torch.no_grad():
+        hyps, _ = dec.predict_max(enc_outs, src_lengths)
+    assert len(hyps) == len(WORDS)
+
+
+# -- length-beam reranking --
+
+def test_length_beam_one_matches_no_beam():
+    le = make_label_encoder()
+    torch.manual_seed(0)
+    dec = make_decoder(le, n_refinement_steps=2)
+    dec.eval()
+    enc_outs, src_lengths = make_enc_outs()
+    with torch.no_grad():
+        base, _ = dec.predict_max(enc_outs, src_lengths)
+    dec.length_beam = 1
+    with torch.no_grad():
+        again, _ = dec.predict_max(enc_outs, src_lengths)
+    assert base == again  # beam=1 is exactly the single argmax-length path
+
+
+def test_length_beam_k_runs_and_clamps():
+    le = make_label_encoder()
+    dec = make_decoder(le, n_refinement_steps=2)
+    dec.length_beam = 999  # clamped to n_length_classes internally
+    dec.eval()
+    enc_outs, src_lengths = make_enc_outs()
+    with torch.no_grad():
+        hyps, scores = dec.predict_max(enc_outs, src_lengths)
+    assert len(hyps) == len(WORDS) and len(scores) == len(WORDS)
+
+
 # -- non-regression: existing <mask>-less (attentional) configs unaffected --
 
 def test_label_encoder_without_mask_is_unaffected():

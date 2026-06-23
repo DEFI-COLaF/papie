@@ -75,6 +75,18 @@ class MaskedCharacterDecoder(nn.Module):
     length_weight_end : float, curriculum end value for ``length_weight``.
     curriculum : bool, whether ``update_curriculum`` ramps
         ``full_mask_probability``/``length_weight`` across training.
+    copy_init : bool, source-copy initialization (Levenshtein-Transformer-style).
+        When on, training fills a fraction of masked slots with the *source*
+        character (index-aligned, in the lemma vocab) instead of ``<mask>`` so
+        the model learns to *correct a copied surface form*, and inference seeds
+        round 0 with the source slate rather than all-``<mask>``. Requires
+        ``source_ids`` to be passed to ``forward``/``predict_max`` (built by
+        ``PIEModel`` from the source char ids via a vocab translation table).
+    copy_init_prob : float, per-word probability of a copy-init draw in training.
+    length_beam : int, number of candidate lengths decoded in parallel at
+        inference (top-k of the length head) and reranked by mean token log-prob
+        + length log-prob. 1 = the single argmax length (no reranking). Only used
+        when ``use_length_head=True``.
     """
 
     def __init__(self, label_encoder, in_dim, hidden_size, dropout=0.0,
@@ -92,7 +104,10 @@ class MaskedCharacterDecoder(nn.Module):
                  max_off=10,
                  length_weight=1.0,
                  length_weight_end=0.3,
-                 curriculum=True):
+                 curriculum=True,
+                 copy_init=False,
+                 copy_init_prob=0.5,
+                 length_beam=1):
 
         if label_encoder.get_mask() is None:
             raise ValueError("MaskedCharacterDecoder needs <mask>")
@@ -111,6 +126,9 @@ class MaskedCharacterDecoder(nn.Module):
         self.length_weight = length_weight
         self.length_weight_end = length_weight_end
         self.curriculum = curriculum
+        self.copy_init = copy_init
+        self.copy_init_prob = copy_init_prob
+        self.length_beam = length_beam
         super().__init__()
 
         if not (0.0 < mask_ratio <= 1.0):
@@ -219,6 +237,17 @@ class MaskedCharacterDecoder(nn.Module):
         elif seq_len > self.max_lemma_len:
             targets = targets[:self.max_lemma_len]
         return targets
+
+    def _align_source_ids(self, source_ids, L):
+        """source_ids: (src_len, batch) lemma-vocab ids of the source chars,
+        index-aligned to ``enc_outs`` (slot i <- source char i, as ``_source_term``
+        does) -> (L, batch), pad-filled/truncated."""
+        src_len, batch = source_ids.shape
+        pad = self.label_encoder.get_pad()
+        if src_len < L:
+            tail = source_ids.new_full((L - src_len, batch), pad)
+            return torch.cat([source_ids, tail], dim=0)
+        return source_ids[:L]
 
     def _valid_mask(self, lengths):
         """(batch,) lengths -> (max_lemma_len, batch) bool, True = real slot."""
@@ -331,18 +360,34 @@ class MaskedCharacterDecoder(nn.Module):
 
     # -- training ------------------------------------------------------------
 
-    def forward(self, targets, lengths, enc_outs, src_lengths, context=None):
+    def forward(self, targets, lengths, enc_outs, src_lengths, context=None,
+                source_ids=None):
         """
         Masked-LM training forward: builds a (partially or fully) masked version
         of the gold target slate, returns char logits for every position
         (``loss`` selects the relevant subset), and stashes the length-head
         prediction + gold/src lengths for ``loss``.
+
+        ``source_ids`` (src_len, batch): lemma-vocab ids of the source chars,
+        only used (and required) when ``copy_init`` is on.
         """
         targets = self._pad_or_truncate(targets)
         lengths = lengths.clamp(max=self.max_lemma_len)
 
         mask_positions, full_mask_draw = self._sample_mask_positions(lengths)
-        input_tokens = targets.masked_fill(mask_positions, self.label_encoder.get_mask())
+        mask_id = self.label_encoder.get_mask()
+        input_tokens = targets.masked_fill(mask_positions, mask_id)
+
+        # copy-init: on a copy-draw, masked slots show the *source* char (to be
+        # corrected toward the gold target) instead of <mask>, matching the
+        # round-0 inference slate. Only where the source actually has a char.
+        if self.copy_init and source_ids is not None:
+            pad = self.label_encoder.get_pad()
+            src_aligned = self._align_source_ids(source_ids, self.max_lemma_len)
+            copy_draw = torch.rand(lengths.size(0), device=lengths.device) < self.copy_init_prob
+            use_src = mask_positions & copy_draw.unsqueeze(0) & (src_aligned != pad)
+            input_tokens = torch.where(use_src, src_aligned, input_tokens)
+
         self._last_mask_positions = mask_positions
         self._last_full_mask_draw = full_mask_draw
 
@@ -401,13 +446,58 @@ class MaskedCharacterDecoder(nn.Module):
 
     # -- inference -----------------------------------------------------------
 
+    def _refine(self, valid, enc_outs, memory_key_padding_mask, context,
+                src_seed=None):
+        """Run ``n_refinement_steps`` Mask-Predict rounds over the active slots.
+
+        ``valid`` (L, batch): active slots (the rest stay <pad>). ``src_seed``
+        (L, batch) optional: copy-init tokens for the active slots at round 0 (a
+        richer starting representation than all-<mask>); refinement still remasks
+        with <mask>. Returns ``(tokens, confidences)``."""
+        L, batch = valid.shape
+        device = valid.device
+        pad = self.label_encoder.get_pad()
+        mask_id = self.label_encoder.get_mask()
+        tgt_key_padding_mask = ~valid.t() if not valid.all() else None
+
+        tokens = torch.full((L, batch), pad, dtype=torch.int64, device=device)
+        if src_seed is not None:
+            tokens = torch.where(valid, src_seed, tokens)
+        else:
+            tokens = tokens.masked_fill(valid, mask_id)
+        confidences = torch.zeros(L, batch, device=device)
+        update = valid.clone()  # round 0 predicts every active slot
+
+        for step in range(self.n_refinement_steps):
+            logits = self._decode(tokens, enc_outs, tgt_key_padding_mask,
+                                  memory_key_padding_mask, context=context)
+            logprobs = F.log_softmax(logits, dim=-1)
+            step_scores, step_preds = logprobs.max(-1)
+
+            tokens = torch.where(update, step_preds, tokens)
+            confidences = torch.where(update, step_scores, confidences)
+
+            if step < self.n_refinement_steps - 1:
+                ratio = 1 - (step + 1) / self.n_refinement_steps
+                tokens = self._remask_lowest_confidence(
+                    tokens, confidences, valid, ratio, mask_id)
+                update = tokens == mask_id
+
+        return tokens, confidences
+
     def predict_max(self, enc_outs, lengths, max_seq_len=None, bos=None, eos=None,
-                    context=None):
+                    context=None, source_ids=None):
         """
         Iterative (Mask-Predict) decoding sized by the length head: predict each
         word's target length, allocate exactly that many <mask> slots (freezing
         the rest to <pad>), run ``n_refinement_steps`` parallel decode rounds
         remasking the lowest-confidence slots between rounds.
+
+        With ``length_beam>1`` the top-k lengths from the head are each decoded
+        and reranked by mean token log-prob + length log-prob, so a single wrong
+        argmax length no longer dooms the whole word. With ``copy_init`` the
+        round-0 slate is seeded from ``source_ids`` (the source surface form) so
+        the model edits a copy rather than generating from scratch.
 
         Parameters
         ===========
@@ -417,51 +507,59 @@ class MaskedCharacterDecoder(nn.Module):
         max_seq_len : int (optional), overrides `self.max_lemma_len`.
         bos/eos : accepted for interface symmetry; termination is length-driven.
         context : tensor(batch x context_dim), optional.
+        source_ids : tensor(src_seq_len x batch), lemma-vocab ids of the source
+            chars; required when ``copy_init`` is on.
         """
         eos = eos or self.label_encoder.get_eos()
         pad = self.label_encoder.get_pad()
-        mask_id = self.label_encoder.get_mask()
         L = max_seq_len or self.max_lemma_len
         batch = enc_outs.size(1)
         device = enc_outs.device
 
-        if self.use_length_head:
-            # length head -> per-word slot count; freeze the tail past it
-            length_logits = self._predict_lengths(enc_outs, lengths, context)
-            offset = length_logits.argmax(-1) - self.max_off
-            pred_len = (lengths + offset).clamp(1, L)
-            valid = self._valid_mask(pred_len)  # (L, batch) bool
-            tgt_key_padding_mask = ~valid.t()
-        else:
-            # no length signal: every slot is active, all masked; termination is
-            # read off the decoded <eos>/<pad> after refinement (see below).
-            pred_len = None
-            valid = torch.ones(L, batch, dtype=torch.bool, device=device)
-            tgt_key_padding_mask = None
-
         memory_key_padding_mask = ~torch_utils.make_length_mask(lengths)
+        src_seed = (self._align_source_ids(source_ids, L)
+                    if (self.copy_init and source_ids is not None) else None)
 
-        tokens = torch.full((L, batch), pad, dtype=torch.int64, device=device)
-        tokens = tokens.masked_fill(valid, mask_id)
-        confidences = torch.zeros(L, batch, device=device)
+        if not self.use_length_head:
+            # no length signal: every slot active & masked; termination read off
+            # the first decoded <eos>/<pad>.
+            valid = torch.ones(L, batch, dtype=torch.bool, device=device)
+            tokens, confidences = self._refine(
+                valid, enc_outs, memory_key_padding_mask, context, src_seed)
+            return self._stringify(tokens, confidences, None, eos, pad, L)
 
-        for step in range(self.n_refinement_steps):
-            logits = self._decode(tokens, enc_outs, tgt_key_padding_mask,
-                                  memory_key_padding_mask, context=context)
-            logprobs = F.log_softmax(logits, dim=-1)
-            step_scores, step_preds = logprobs.max(-1)
+        # length head -> top-k candidate lengths, reranked by token confidence
+        length_logits = self._predict_lengths(enc_outs, lengths, context)
+        length_logprobs = F.log_softmax(length_logits, dim=-1)
+        K = min(max(self.length_beam, 1), self.n_length_classes)
+        topk = length_logprobs.topk(K, dim=-1)
 
-            is_masked = tokens == mask_id
-            tokens = torch.where(is_masked, step_preds, tokens)
-            confidences = torch.where(is_masked, step_scores, confidences)
+        best_tokens = best_conf = best_len = None
+        best_score = torch.full((batch,), float('-inf'), device=device)
+        for k in range(K):
+            offset = topk.indices[:, k] - self.max_off
+            pred_len = (lengths + offset).clamp(1, L)
+            valid = self._valid_mask(pred_len)
+            tokens, confidences = self._refine(
+                valid, enc_outs, memory_key_padding_mask, context, src_seed)
+            # rerank: mean token log-prob over the active slots + length log-prob
+            tok_mean = (confidences * valid).sum(0) / valid.sum(0).clamp(min=1)
+            cand_score = tok_mean + topk.values[:, k]
+            if best_tokens is None:
+                best_tokens, best_conf, best_len = tokens, confidences, pred_len
+                best_score = cand_score
+            else:
+                take = cand_score > best_score
+                best_score = torch.where(take, cand_score, best_score)
+                best_tokens = torch.where(take.unsqueeze(0), tokens, best_tokens)
+                best_conf = torch.where(take.unsqueeze(0), confidences, best_conf)
+                best_len = torch.where(take, pred_len, best_len)
 
-            if step < self.n_refinement_steps - 1:
-                ratio = 1 - (step + 1) / self.n_refinement_steps
-                tokens = self._remask_lowest_confidence(
-                    tokens, confidences, valid, ratio, mask_id)
+        return self._stringify(best_tokens, best_conf, best_len, eos, pad, L)
 
+    def _stringify(self, tokens, confidences, pred_len, eos, pad, L):
         hyps, scores = [], []
-        for i in range(batch):
+        for i in range(tokens.size(1)):
             if pred_len is not None:
                 n = int(pred_len[i].item())
             else:
@@ -472,7 +570,6 @@ class MaskedCharacterDecoder(nn.Module):
             seq = tokens[:n, i].tolist()
             hyps.append(self.label_encoder.stringify(seq))
             scores.append(float(confidences[:max(n, 1), i].mean().item()))
-
         return hyps, scores
 
     def predict_beam(self, *args, **kwargs):
