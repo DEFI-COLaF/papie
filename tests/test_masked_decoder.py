@@ -27,13 +27,20 @@ def make_batch(le):
     return targets, lengths
 
 
+MAX_OFF = 5
+
+
 def make_decoder(le, context_dim=0, num_layers=1, num_heads=2,
-                  mask_ratio=0.3, full_mask_probability=0.2, n_refinement_steps=2):
+                  mask_ratio=0.3, full_mask_probability=0.2, n_refinement_steps=2,
+                  curriculum=False, max_off=MAX_OFF):
+    # curriculum defaults off in tests: with it on, full_mask_probability only
+    # takes effect after update_curriculum() runs (the constructor value is the
+    # ramp *end*), which would make these unit tests non-deterministic.
     return MaskedCharacterDecoder(
         le, IN_DIM, HIDDEN_SIZE, context_dim=context_dim,
         max_lemma_len=MAX_LEMMA_LEN, num_layers=num_layers, num_heads=num_heads,
         mask_ratio=mask_ratio, full_mask_probability=full_mask_probability,
-        n_refinement_steps=n_refinement_steps)
+        n_refinement_steps=n_refinement_steps, curriculum=curriculum, max_off=max_off)
 
 
 def make_enc_outs(batch=len(WORDS), max_char_len=6):
@@ -154,11 +161,11 @@ def test_loss_handles_all_partial_mask_draws():
 
 
 def test_loss_balances_full_and_partial_mask_groups():
-    # With both regimes present, the combined loss must be the *mean of the
-    # two groups' per-group losses* (equal weight per regime), not a single
-    # token-uniform average (where the larger partial group would dominate).
-    # Mask/draw deterministically (rather than relying on random sampling
-    # to produce both regimes in a 3-word batch) to make this exact.
+    # With both regimes present, the token CE must weight full-mask 0.7 and
+    # partial-mask 0.3 (full-mask matches inference, so it dominates). The CE is
+    # gathered over only the masked positions, with no ignore_index (so masked
+    # <pad> targets train termination). Disable the length term to isolate the
+    # token CE. Mask/draw deterministically to make this exact.
     le = make_label_encoder()
     targets, lengths = make_batch(le)
     enc_outs, src_lengths = make_enc_outs()
@@ -167,23 +174,109 @@ def test_loss_balances_full_and_partial_mask_groups():
     logits = dec(targets, lengths, enc_outs, src_lengths)
 
     full_draw = torch.tensor([True, False, True])
+    mask_positions = dec._valid_mask(lengths.clamp(max=MAX_LEMMA_LEN))
     dec._last_full_mask_draw = full_draw
-    dec._last_mask_positions = dec._valid_mask(lengths.clamp(max=MAX_LEMMA_LEN))
+    dec._last_mask_positions = mask_positions
+    dec._last_length_logits = None  # isolate token CE
 
     combined = dec.loss(logits, targets)
 
-    pad = le.get_pad()
-    flat_targets = dec._pad_or_truncate(targets).masked_fill(~dec._last_mask_positions, pad)
-    full_loss = torch.nn.functional.cross_entropy(
-        logits[:, full_draw].reshape(-1, len(le)), flat_targets[:, full_draw].reshape(-1),
-        weight=dec.nll_weight, reduction="mean", ignore_index=pad,
-        label_smoothing=dec.label_smoothing)
-    partial_loss = torch.nn.functional.cross_entropy(
-        logits[:, ~full_draw].reshape(-1, len(le)), flat_targets[:, ~full_draw].reshape(-1),
-        weight=dec.nll_weight, reduction="mean", ignore_index=pad,
-        label_smoothing=dec.label_smoothing)
+    padded = dec._pad_or_truncate(targets)
 
-    assert torch.isclose(combined, (full_loss + partial_loss) / 2, atol=1e-5)
+    def group_ce(col_mask):
+        pos = mask_positions[:, col_mask]
+        return torch.nn.functional.cross_entropy(
+            logits[:, col_mask][pos], padded[:, col_mask][pos],
+            weight=dec.nll_weight, reduction="mean",
+            label_smoothing=dec.label_smoothing)
+
+    expected = 0.7 * group_ce(full_draw) + 0.3 * group_ce(~full_draw)
+    assert torch.isclose(combined, expected, atol=1e-5)
+
+
+def test_full_mask_loss_supervises_pad_tail():
+    # Regression for the original bug: in the full-mask regime the masked-
+    # position targets must include <pad> (the tail past <eos>), and <pad> must
+    # carry nonzero gradient weight -- otherwise termination is never learned.
+    le = make_label_encoder()
+    targets, lengths = make_batch(le)
+    enc_outs, src_lengths = make_enc_outs()
+    dec = make_decoder(le, full_mask_probability=1.0)
+
+    pad = le.get_pad()
+    assert dec.nll_weight[pad].item() > 0.0  # down-weighted, not zeroed
+
+    logits = dec(targets, lengths, enc_outs, src_lengths)
+    sel_targets = dec._pad_or_truncate(targets)[dec._last_mask_positions]
+    assert (sel_targets == pad).any(), "full-mask must expose <pad> tail targets"
+
+    # gradient actually flows to the <pad> output class
+    dec._last_length_logits = None
+    dec.loss(logits, targets).backward()
+    assert dec.proj.bias.grad[pad].abs().item() > 0.0
+
+
+def test_length_head_shape_and_loss():
+    le = make_label_encoder()
+    dec = make_decoder(le)
+    targets, lengths = make_batch(le)
+    enc_outs, src_lengths = make_enc_outs()
+
+    length_logits = dec._predict_lengths(enc_outs, src_lengths)
+    assert length_logits.shape == (len(WORDS), 2 * MAX_OFF + 1)
+
+    loss = dec.length_loss(length_logits, lengths, src_lengths)
+    assert torch.isfinite(loss)
+
+
+def test_predict_max_respects_predicted_length():
+    # The length head sizes the slate: no hypothesis may be longer than its
+    # predicted length, and the frozen pad tail must never be re-masked.
+    le = make_label_encoder()
+    dec = make_decoder(le, n_refinement_steps=3)
+    dec.eval()
+    enc_outs, src_lengths = make_enc_outs()
+
+    length_logits = dec._predict_lengths(enc_outs, src_lengths)
+    offset = length_logits.argmax(-1) - dec.max_off
+    pred_len = (src_lengths + offset).clamp(1, MAX_LEMMA_LEN)
+
+    hyps, _ = dec.predict_max(enc_outs, src_lengths)
+    for hyp, n in zip(hyps, pred_len.tolist()):
+        # stringify strips <bos>/truncates at <eos>, so <= predicted slot count
+        assert len(hyp) <= n
+
+
+def test_remask_keeps_frozen_tail_and_picks_lowest():
+    le = make_label_encoder()
+    dec = make_decoder(le)
+    mask_id = le.get_mask()
+
+    L, batch = MAX_LEMMA_LEN, 1
+    valid = torch.zeros(L, batch, dtype=torch.bool)
+    valid[:4, 0] = True  # 4 active slots, rest frozen
+    tokens = torch.full((L, batch), le.get_pad(), dtype=torch.int64)
+    tokens[valid] = 7  # arbitrary non-mask predicted token
+    confidences = torch.zeros(L, batch)
+    confidences[:4, 0] = torch.tensor([0.1, 0.9, 0.2, 0.8])
+
+    # ratio 0.5 of 4 valid -> remask the 2 lowest-confidence valid slots (0, 2)
+    out = dec._remask_lowest_confidence(tokens, confidences, valid, 0.5, mask_id)
+    assert out[0, 0] == mask_id and out[2, 0] == mask_id
+    assert out[1, 0] != mask_id and out[3, 0] != mask_id
+    assert (out[4:, 0] == le.get_pad()).all()  # frozen tail untouched
+
+
+def test_curriculum_ramps_full_mask_and_length_weight():
+    le = make_label_encoder()
+    dec = make_decoder(le, curriculum=True, full_mask_probability=0.5)
+    dec.full_mask_start = 0.0
+    dec.length_weight, dec.length_weight_end = 1.0, 0.3
+
+    dec.update_curriculum(0.0)
+    assert dec._full_mask_p == 0.0 and dec._length_w == 1.0
+    dec.update_curriculum(1.0)
+    assert abs(dec._full_mask_p - 0.5) < 1e-6 and abs(dec._length_w - 0.3) < 1e-6
 
 
 def test_label_smoothing_changes_loss_value():
@@ -214,6 +307,75 @@ def test_predict_max_smoke():
     assert len(scores) == len(WORDS)
     assert all(isinstance(s, float) for s in scores)
     assert all(isinstance(h, list) for h in hyps)
+
+
+def test_source_term_aligns_by_index_and_pads():
+    le = make_label_encoder()
+    dec = make_decoder(le)
+    enc_outs, src_lengths = make_enc_outs(max_char_len=6)
+    src_len, batch, _ = enc_outs.shape
+
+    # L > src_len: positions past src_len must be exactly zero (the zero-pad,
+    # scaled by the gate, is zero regardless of gate value).
+    term_long = dec._source_term(enc_outs, src_len + 3)
+    assert term_long.shape == (src_len + 3, len(WORDS), IN_DIM)
+    assert torch.allclose(term_long[src_len:], torch.zeros_like(term_long[src_len:]))
+
+    # L < src_len: truncates to the first L source positions.
+    term_short = dec._source_term(enc_outs, src_len - 2)
+    assert term_short.shape == (src_len - 2, len(WORDS), IN_DIM)
+
+
+def test_source_gate_changes_output():
+    le = make_label_encoder()
+    dec = make_decoder(le)
+    dec.eval()
+
+    targets, lengths = make_batch(le)
+    targets = dec._pad_or_truncate(targets)
+    enc_outs, src_lengths = make_enc_outs()
+    tgt_key_padding_mask = ~dec._valid_mask(lengths.clamp(max=MAX_LEMMA_LEN)).t()
+    memory_key_padding_mask = ~torch_utils.make_length_mask(src_lengths)
+
+    with torch.no_grad():
+        logits_open = dec._decode(targets, enc_outs, tgt_key_padding_mask,
+                                  memory_key_padding_mask)
+
+        dec.source_gate.data.fill_(-100.0)  # sigmoid(-100) ~= 0
+        logits_closed = dec._decode(targets, enc_outs, tgt_key_padding_mask,
+                                    memory_key_padding_mask)
+
+    assert not torch.allclose(logits_open, logits_closed)
+
+
+def test_decode_without_source_term_matches_gate_zero():
+    le = make_label_encoder()
+    dec = make_decoder(le)
+    dec.eval()
+    dec.source_gate.data.fill_(-100.0)  # sigmoid(-100) ~= 0
+
+    targets, lengths = make_batch(le)
+    targets = dec._pad_or_truncate(targets)
+    enc_outs, src_lengths = make_enc_outs()
+    tgt_key_padding_mask = ~dec._valid_mask(lengths.clamp(max=MAX_LEMMA_LEN)).t()
+    memory_key_padding_mask = ~torch_utils.make_length_mask(src_lengths)
+
+    with torch.no_grad():
+        logits_gated = dec._decode(targets, enc_outs, tgt_key_padding_mask,
+                                   memory_key_padding_mask)
+
+        # Reproduce _decode's body but skip the source term entirely.
+        L, batch = targets.shape
+        pos_ids = torch.arange(L).unsqueeze(1).expand(L, batch)
+        slot_repr = dec.embs(targets) + dec.pos_embs(pos_ids)
+        slot_repr = dec.input_proj(slot_repr)
+        dec_out = dec.transformer(
+            slot_repr, enc_outs,
+            tgt_key_padding_mask=tgt_key_padding_mask,
+            memory_key_padding_mask=memory_key_padding_mask)
+        logits_no_term = dec.proj(dec_out)
+
+    assert torch.allclose(logits_gated, logits_no_term, atol=1e-5)
 
 
 def test_context_injection_changes_output():

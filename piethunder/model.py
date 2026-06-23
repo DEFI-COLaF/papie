@@ -139,9 +139,15 @@ class PIEModel(nn.Module):
                         num_layers=task.get('mask_decoder_num_layers', 2),
                         num_heads=task.get('mask_decoder_num_heads', 4),
                         mask_ratio=task.get('mask_ratio', 0.3),
-                        full_mask_probability=task.get('full_mask_probability', 0.2),
+                        full_mask_probability=task.get('full_mask_probability', 0.5),
+                        full_mask_start=task.get('full_mask_start', 0.0),
                         n_refinement_steps=task.get('n_refinement_steps', 3),
                         label_smoothing=task.get('label_smoothing', 0.1),
+                        pad_loss_weight=task.get('pad_loss_weight', 0.1),
+                        max_off=task.get('length_max_off', 10),
+                        length_weight=task.get('length_weight', 1.0),
+                        length_weight_end=task.get('length_weight_end', 0.3),
+                        curriculum=task.get('curriculum', True),
                         dropout=self.dropout)
                 elif task['decoder'].lower() == 'crf':
                     raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
@@ -857,6 +863,16 @@ class PieThunder(L.LightningModule):
                     # progress bar (keep LM aux accuracies file-only)
                     on_bar = subset_name == "all" and task_name not in ("lm_fwd", "lm_bwd")
                     self.log(metric_full_name, score, prog_bar=on_bar, **log_kwargs)
+
+    def on_train_epoch_start(self):
+        """Advance any MaskedCharacterDecoder's masking/length curriculum
+        (full_mask_probability low->high, length_weight high->low) by training
+        progress = current_epoch / (max_epochs - 1)."""
+        max_epochs = self.trainer.max_epochs or 1
+        progress = self.current_epoch / max(max_epochs - 1, 1)
+        for dec in self.model.decoders.values():
+            if isinstance(dec, MaskedCharacterDecoder):
+                dec.update_curriculum(progress)
 
     def training_step(self, batch, batch_idx):
         target_tasks = list(batch["tasks_encoded"])  # Names of the tasks to predict

@@ -1,19 +1,29 @@
 """Non-autoregressive, Mask-Predict-style char-level decoder for lemmatization.
 
 Unlike ``AttentionalDecoder`` (RNN, autoregressive, one char per step), this
-decoder predicts every position of a fixed-length lemma slate in parallel and
-refines uncertain positions over a few rounds (Ghazvininejad et al. 2019,
-"Mask-Predict: Parallel Decoding of Conditional Masked Language Models").
-Not ported from PaPie -- there is no upstream equivalent.
+decoder predicts every position of a lemma slate in parallel and refines
+uncertain positions over a few rounds (Ghazvininejad et al. 2019, "Mask-Predict:
+Parallel Decoding of Conditional Masked Language Models"). Not ported from PaPie
+-- there is no upstream equivalent.
 
-Each output slot's representation is a learnable positional embedding summed
-with the embedding of that slot's current token (either the gold char during
-masked-LM training, or ``<mask>``/a previous round's prediction at inference);
-this unifies "learnable lemma queries" and "masked character reconstruction"
-into one mechanism. A stock ``nn.TransformerDecoder`` (self-attention among
-slots + cross-attention over the per-word char encoder outputs) produces the
-per-slot logits; there is no causal mask, since every slot may attend to every
-other slot -- the defining property of non-autoregressive decoding.
+Termination is handled the CMLM/Mask-Predict way: a source-conditioned **length
+head** predicts the target length (as an offset from the source length), and at
+inference the slate is sized to exactly that many slots -- the positions past it
+are frozen to ``<pad>`` and never decoded. This replaces the previous design,
+which started from a fixed-width all-``<mask>`` slate and *hoped* the model would
+emit ``<eos>`` at the right slot; with no reliable length signal that produced
+non-terminating, repeated-character garbage tails ("utinam"->"utinummm") and
+near-zero exact-match accuracy.
+
+Each output slot's representation is a learnable positional embedding summed with
+the embedding of that slot's current token (gold char during masked-LM training,
+``<mask>``/a previous round's prediction at inference) and a gated projection of
+the source word's same-index char encoder state (``_source_term``); the
+source-copy term gives a monotonic "copy by default" prior so the model doesn't
+have to discover the source<->lemma alignment from cross-attention alone. A stock
+``nn.TransformerDecoder`` (self-attention among slots + cross-attention over the
+per-word char encoder outputs) produces the per-slot logits; there is no causal
+mask -- every slot may attend to every other slot.
 """
 
 import torch
@@ -27,30 +37,44 @@ from piethunder.utils import torch_utils
 class MaskedCharacterDecoder(nn.Module):
     """
     Non-autoregressive char-level decoder predicting a fixed-length lemma
-    slate in parallel, with iterative (Mask-Predict) refinement at inference.
+    slate in parallel, with iterative (Mask-Predict) refinement at inference
+    and a source-conditioned length head driving termination.
 
     Parameters
     ===========
     label_encoder : LabelEncoder of the task. Must have <pad>, <eos> and
         <mask> (the decoder raises if <mask> is missing; <eos> is required by
         ``label_encoder.stringify`` at inference).
-    in_dim : int, embedding dimension of the task (char embedding + position
-        embedding width).
+    in_dim : int, embedding dimension of the task (char + position embedding
+        width).
     hidden_size : int, width of enc_outs and of the transformer stack. Must
         match ``enc_outs``'s feature dim (as for ``AttentionalDecoder``).
     context_dim : int (optional), dimensionality of additional context vectors.
-    max_lemma_len : int, fixed number of output slots (incl. <bos>/<eos>).
+    max_lemma_len : int, maximum number of output slots (incl. <bos>/<eos>).
     num_layers : int, number of stacked TransformerDecoderLayers.
     num_heads : int, attention heads per layer.
     mask_ratio : float, fraction of valid positions masked at random during
         training (when not fully masking).
-    full_mask_probability : float, probability (per word) of masking the
-        word's entire valid span during training, mimicking the all-masked
-        state the decoder starts from at inference.
+    full_mask_probability : float, *steady-state* probability (per word) of
+        masking the word's entire valid span during training, mimicking the
+        all-masked state inference starts from. With ``curriculum=True`` this
+        is the *end* value, ramped from ``full_mask_start``.
+    full_mask_start : float, curriculum start value for ``full_mask_probability``.
     n_refinement_steps : int, number of Mask-Predict rounds at inference.
-    label_smoothing : float, label smoothing applied to the masked-position
-        cross-entropy (helps avoid the overconfident single-class collapse
-        non-autoregressive decoders are prone to).
+    label_smoothing : float, label smoothing on the masked-position CE.
+    pad_loss_weight : float, weight given to <pad> targets in the token CE. Kept
+        small (not zero): the length head is the primary termination mechanism,
+        so pad reconstruction is only a light safety net -- weighting it like a
+        normal class would let the long pad tail of short words dominate the
+        full-mask loss and collapse the model to predicting <pad> everywhere.
+    max_off : int, half-width of the length head's offset classification range
+        (predicts ``target_len - src_len`` clamped to ``[-max_off, +max_off]``).
+    length_weight : float, weight of the length-head loss. With
+        ``curriculum=True`` this is the *start* (early, high) value, ramped to
+        ``length_weight_end`` so termination is learned first.
+    length_weight_end : float, curriculum end value for ``length_weight``.
+    curriculum : bool, whether ``update_curriculum`` ramps
+        ``full_mask_probability``/``length_weight`` across training.
     """
 
     def __init__(self, label_encoder, in_dim, hidden_size, dropout=0.0,
@@ -59,9 +83,15 @@ class MaskedCharacterDecoder(nn.Module):
                  num_layers=2,
                  num_heads=4,
                  mask_ratio=0.3,
-                 full_mask_probability=0.2,
+                 full_mask_probability=0.5,
+                 full_mask_start=0.0,
                  n_refinement_steps=3,
-                 label_smoothing=0.1):
+                 label_smoothing=0.1,
+                 pad_loss_weight=0.1,
+                 max_off=10,
+                 length_weight=1.0,
+                 length_weight_end=0.3,
+                 curriculum=True):
 
         if label_encoder.get_mask() is None:
             raise ValueError("MaskedCharacterDecoder needs <mask>")
@@ -72,8 +102,13 @@ class MaskedCharacterDecoder(nn.Module):
         self.dropout = dropout
         self.mask_ratio = mask_ratio
         self.full_mask_probability = full_mask_probability
+        self.full_mask_start = full_mask_start
         self.n_refinement_steps = n_refinement_steps
         self.label_smoothing = label_smoothing
+        self.max_off = max_off
+        self.length_weight = length_weight
+        self.length_weight_end = length_weight_end
+        self.curriculum = curriculum
         super().__init__()
 
         if not (0.0 < mask_ratio <= 1.0):
@@ -81,43 +116,88 @@ class MaskedCharacterDecoder(nn.Module):
         if not (0.0 <= label_smoothing < 1.0):
             raise ValueError("`label_smoothing` must be in [0, 1)")
 
-        # nll weight (zero at <pad>, same pattern as AttentionalDecoder)
+        # nll weight: <pad> down-weighted (see pad_loss_weight docstring) rather
+        # than zeroed -- zeroing it removes all termination supervision.
         nll_weight = torch.ones(len(label_encoder))
-        nll_weight[label_encoder.get_pad()] = 0.
+        nll_weight[label_encoder.get_pad()] = pad_loss_weight
         self.register_buffer('nll_weight', nll_weight)
 
         self.embs = nn.Embedding(len(label_encoder), in_dim)
         self.pos_embs = nn.Embedding(max_lemma_len, in_dim)
         self.context_proj = nn.Linear(context_dim, in_dim) if context_dim > 0 else None
+        # Projects the source word's per-char encoder states into query space so
+        # slot i's query is seeded with source char i (see _source_term): a
+        # monotonic "copy by default" prior instead of discovering the
+        # source<->lemma alignment from cross-attention alone.
+        self.source_proj = nn.Linear(hidden_size, in_dim, bias=False)
+        self.source_gate = nn.Parameter(torch.tensor(0.0))  # sigmoid = 0.5
         self.input_proj = nn.Linear(in_dim, hidden_size)
         decoder_layer = nn.TransformerDecoderLayer(
             d_model=hidden_size, nhead=num_heads,
-            dim_feedforward=hidden_size * 4, dropout=dropout)
+            dim_feedforward=hidden_size * 4, dropout=dropout, norm_first=True)
         self.transformer = nn.TransformerDecoder(decoder_layer, num_layers=num_layers)
         self.proj = nn.Linear(hidden_size, len(label_encoder))
+
+        # Source-conditioned length head: pooled source word state (+ optional
+        # sentence context) -> offset class in [-max_off, +max_off].
+        self.n_length_classes = 2 * max_off + 1
+        self.length_head = nn.Sequential(
+            nn.Linear(hidden_size + context_dim, hidden_size),
+            nn.ReLU(),
+            nn.Linear(hidden_size, self.n_length_classes))
 
         # set during forward(), consumed by loss() -- keeps loss(logits, targets)
         # signature-compatible with AttentionalDecoder.loss
         self._last_mask_positions = None
         self._last_full_mask_draw = None
+        self._last_length_logits = None
+        self._last_gold_lengths = None
+        self._last_src_lengths = None
 
         self.init()
 
     def init(self):
         initialization.init_embeddings(self.embs)
-        # NOT initialization.init_embeddings: that sets every weight to the
-        # same constant, which would make all max_lemma_len position slots
-        # start out identical -- the model would have to break that symmetry
-        # purely through gradient descent to learn e.g. "slot 0 -> <bos>",
-        # which is slow/unreliable (observed as <bos>/<eos> being predicted
-        # at the wrong slot). Distinct per-position values from the start.
         nn.init.normal_(self.pos_embs.weight, mean=0.0, std=0.02)
         initialization.init_linear(self.input_proj)
         initialization.init_linear(self.proj)
+        initialization.init_linear(self.source_proj)
         if self.context_proj is not None:
             initialization.init_linear(self.context_proj)
+        for m in self.length_head:
+            if isinstance(m, nn.Linear):
+                initialization.init_linear(m)
 
-    # -- shared helpers ----------------------------------------------------
+    # -- curriculum ----------------------------------------------------------
+
+    def update_curriculum(self, progress):
+        """Ramp training hyperparameters by ``progress`` in [0, 1] (epoch /
+        (max_epochs-1)). Called from ``PieThunder.on_train_epoch_start``.
+
+        - ``full_mask_probability``: ``full_mask_start`` -> ``full_mask_probability``
+          (low -> high), so early epochs lean on easy partial denoising and
+          gradually approach the all-masked inference regime.
+        - ``length_weight``: ``length_weight`` -> ``length_weight_end``
+          (high -> low), so termination/length is learned first then settles.
+        """
+        if not self.curriculum:
+            return
+        p = float(min(max(progress, 0.0), 1.0))
+        self._fmp_current = self.full_mask_start + (
+            self.full_mask_probability - self.full_mask_start) * p
+        self._lw_current = self.length_weight + (
+            self.length_weight_end - self.length_weight) * p
+
+    @property
+    def _full_mask_p(self):
+        return getattr(self, "_fmp_current",
+                       self.full_mask_start if self.curriculum else self.full_mask_probability)
+
+    @property
+    def _length_w(self):
+        return getattr(self, "_lw_current", self.length_weight)
+
+    # -- shared helpers ------------------------------------------------------
 
     def _pad_or_truncate(self, targets):
         """targets: (seq_len, batch) -> (max_lemma_len, batch)."""
@@ -131,36 +211,23 @@ class MaskedCharacterDecoder(nn.Module):
         return targets
 
     def _valid_mask(self, lengths):
-        """(batch,) lengths -> (max_lemma_len, batch) bool, True = real (non-pad) slot."""
+        """(batch,) lengths -> (max_lemma_len, batch) bool, True = real slot."""
         pos = torch.arange(self.max_lemma_len, device=lengths.device).unsqueeze(1)
         return pos < lengths.clamp(max=self.max_lemma_len).unsqueeze(0)
 
     def _sample_mask_positions(self, lengths):
         """Build the random masked-LM training mask.
 
-        Returns
-        ========
-        mask : (max_lemma_len, batch) bool, the positions to mask.
-        full_mask_draw : (batch,) bool, which words got a "full mask" draw
-            (vs. a partial, mask_ratio-driven draw) -- exposed so ``loss``
-            can weight the two regimes evenly (see ``loss``'s docstring).
-
-        On a "full mask" draw, every slot (the word's valid span *and* its pad
-        tail) is masked -- not just the valid span. Masking only the valid
-        span would leave the pad tail visibly un-masked, letting the model
-        read the true lemma length directly off the visible <mask>/<pad>
-        boundary during training -- a shortcut that doesn't exist at
-        inference (where the whole slate starts uniformly <mask> with the
-        length unknown). That leak lets training converge to low loss without
-        ever learning to locate <eos> from the encoder/context signal alone,
-        producing low loss but near-zero free-running (predict_max) accuracy.
+        Returns ``(mask, full_mask_draw)``. On a "full mask" draw every slot
+        (valid span *and* pad tail) is masked, mimicking the all-masked slate
+        inference starts from. Uses the curriculum-current full-mask probability.
         """
         L = self.max_lemma_len
         batch = lengths.size(0)
         device = lengths.device
 
         valid = self._valid_mask(lengths)
-        full_mask_draw = (torch.rand(batch, device=device) < self.full_mask_probability)
+        full_mask_draw = (torch.rand(batch, device=device) < self._full_mask_p)
         rand_mask = torch.rand(L, batch, device=device) < self.mask_ratio
         mask = torch.where(
             full_mask_draw.unsqueeze(0).expand(L, batch), torch.ones_like(valid), rand_mask & valid)
@@ -174,6 +241,43 @@ class MaskedCharacterDecoder(nn.Module):
 
         return mask, full_mask_draw
 
+    def _source_term(self, enc_outs, L):
+        """enc_outs: (src_len, batch, hidden_size) -> (L, batch, in_dim).
+
+        Aligns by index (slot i <- source char i, like ``_pad_or_truncate``
+        does for targets): a monotonic near-identity prior for spelling-
+        normalization-style lemmatization. Scaled by a learnable sigmoid gate so
+        the model can downweight it where copying the surface form is wrong.
+        """
+        src_len, batch, _ = enc_outs.shape
+        if src_len < L:
+            pad = enc_outs.new_zeros(L - src_len, batch, enc_outs.size(-1))
+            aligned = torch.cat([enc_outs, pad], dim=0)
+        else:
+            aligned = enc_outs[:L]
+        return torch.sigmoid(self.source_gate) * self.source_proj(aligned)
+
+    def _source_summary(self, enc_outs, src_lengths, context):
+        """Masked mean-pool the source char states (+ optional context) into a
+        per-word summary for the length head. -> (batch, hidden_size+context_dim)."""
+        valid = torch_utils.make_length_mask(src_lengths).t().unsqueeze(-1)  # (src_len, batch, 1)
+        valid = valid.to(enc_outs.dtype)
+        pooled = (enc_outs * valid).sum(0) / valid.sum(0).clamp(min=1.0)
+        if self.context_dim > 0:
+            if context is None:
+                raise ValueError("Length head needs `context` when context_dim>0")
+            pooled = torch.cat([pooled, context], dim=-1)
+        return pooled
+
+    def _predict_lengths(self, enc_outs, src_lengths, context=None):
+        """-> (batch, n_length_classes) offset logits."""
+        return self.length_head(self._source_summary(enc_outs, src_lengths, context))
+
+    def length_loss(self, length_logits, gold_lengths, src_lengths):
+        """Cross-entropy over the offset class ``target_len - src_len``."""
+        offset = (gold_lengths - src_lengths).clamp(-self.max_off, self.max_off)
+        return F.cross_entropy(length_logits, (offset + self.max_off).long())
+
     def _decode(self, input_tokens, enc_outs, tgt_key_padding_mask,
                 memory_key_padding_mask, context=None):
         """input_tokens: (L, batch) -> logits: (L, batch, vocab)."""
@@ -181,6 +285,7 @@ class MaskedCharacterDecoder(nn.Module):
         pos_ids = torch.arange(L, device=input_tokens.device).unsqueeze(1).expand(L, batch)
 
         slot_repr = self.embs(input_tokens) + self.pos_embs(pos_ids)
+        slot_repr = slot_repr + self._source_term(enc_outs, L)
         if context is not None:
             if self.context_proj is None:
                 raise ValueError("Contextual Decoder needs `context_dim>0`")
@@ -196,40 +301,32 @@ class MaskedCharacterDecoder(nn.Module):
 
         return self.proj(dec_out)
 
-    @staticmethod
-    def _active_length(tokens, eos_id, max_len):
-        """Per-word slot count up to and including the first predicted <eos>
-        (or the full slate if no <eos> has been predicted yet)."""
-        is_eos = (tokens == eos_id)
-        has_eos = is_eos.any(dim=0)
-        first_eos = is_eos.float().argmax(dim=0)
-        return torch.where(has_eos, first_eos + 1, torch.full_like(first_eos, max_len))
-
-    def _remask_lowest_confidence(self, tokens, confidences, n_mask, mask_id, eos_id):
-        """Remask the `n_mask` lowest-confidence slots per word, restricted to
-        slots at/before that word's current first predicted <eos>."""
-        if n_mask <= 0:
+    def _remask_lowest_confidence(self, tokens, confidences, valid, ratio, mask_id):
+        """Re-mask the lowest-confidence ``round(n_valid * ratio)`` *valid* slots
+        per word (Mask-Predict linear schedule), leaving the frozen pad tail
+        untouched."""
+        if ratio <= 0:
             return tokens
-        active_len = self._active_length(tokens, eos_id, tokens.size(0))
         new_tokens = tokens.clone()
+        # never pick a frozen (non-valid) slot
+        conf = confidences.masked_fill(~valid, float('inf'))
         for i in range(tokens.size(1)):
-            n_active = int(active_len[i].item())
-            if n_active == 0:
+            n_valid = int(valid[:, i].sum().item())
+            k = min(int(round(n_valid * ratio)), n_valid)
+            if k <= 0:
                 continue
-            cand = torch.arange(n_active, device=tokens.device)
-            k = min(n_mask, cand.numel())
-            order = torch.argsort(confidences[cand, i])
-            new_tokens[cand[order[:k]], i] = mask_id
+            order = torch.argsort(conf[:, i])
+            new_tokens[order[:k], i] = mask_id
         return new_tokens
 
     # -- training ------------------------------------------------------------
 
     def forward(self, targets, lengths, enc_outs, src_lengths, context=None):
         """
-        Masked-LM training forward: builds a (partially or fully) masked
-        version of the gold target slate and returns logits for every
-        position (not just masked ones -- ``loss`` selects the relevant
-        subset). Takes care of padding/truncating to ``max_lemma_len``.
+        Masked-LM training forward: builds a (partially or fully) masked version
+        of the gold target slate, returns char logits for every position
+        (``loss`` selects the relevant subset), and stashes the length-head
+        prediction + gold/src lengths for ``loss``.
         """
         targets = self._pad_or_truncate(targets)
         lengths = lengths.clamp(max=self.max_lemma_len)
@@ -243,86 +340,94 @@ class MaskedCharacterDecoder(nn.Module):
         tgt_key_padding_mask = ~valid.t()
         memory_key_padding_mask = ~torch_utils.make_length_mask(src_lengths)
 
+        self._last_length_logits = self._predict_lengths(enc_outs, src_lengths, context)
+        self._last_gold_lengths = lengths
+        self._last_src_lengths = src_lengths
+
         return self._decode(input_tokens, enc_outs, tgt_key_padding_mask,
                             memory_key_padding_mask, context=context)
 
     def loss(self, logits, targets):
-        """
-        Compute loss from logits (output of forward), over masked positions
-        only -- unmasked positions are visible to the model as input and
-        would otherwise reduce to a trivial near-zero auto-encoding signal.
-
-        The "full mask" word draws (the harder, inference-relevant generate-
-        from-scratch regime) and the "partial mask" draws (the easier
-        reconstruct-with-visible-context regime) are weighted *evenly* here,
-        rather than averaging uniformly over every masked token: partial
-        draws contribute far more masked tokens in expectation (mask_ratio of
-        a word vs. its entire span), so a token-uniform average would let the
-        easier regime dominate the gradient and dilute the harder, inference-
-        relevant signal.
-
-        Parameters
-        ===========
-        logits : tensor(max_lemma_len x batch x vocab)
-        targets : tensor(seq_len x batch), the same gold targets passed to
-            the preceding forward() call.
-        """
         if self._last_mask_positions is None:
-            raise RuntimeError("MaskedCharacterDecoder.loss called before forward")
+            raise RuntimeError("loss called before forward")
 
         targets = self._pad_or_truncate(targets)
-        pad = self.label_encoder.get_pad()
         mask_positions = self._last_mask_positions
         full_mask_draw = self._last_full_mask_draw
-        flat_targets = targets.masked_fill(~mask_positions, pad)
 
-        def masked_ce(col_mask):
+        # Cross-entropy over *only the masked positions* of the selected words,
+        # gathered explicitly. This trains masked <pad>/<eos> slots toward their
+        # true target (termination signal, down-weighted via nll_weight) without
+        # ever touching the un-masked slots -- the previous masked_fill(~mask,
+        # pad)+ignore_index trick conflated "un-masked" with "pad target" and so
+        # dropped all termination gradient.
+        def ce(col_mask):
             if not col_mask.any():
                 return None
+            pos = mask_positions[:, col_mask]
+            sel_logits = logits[:, col_mask][pos]
+            sel_targets = targets[:, col_mask][pos]
+            if sel_targets.numel() == 0:
+                return None
             return F.cross_entropy(
-                logits[:, col_mask].reshape(-1, len(self.label_encoder)),
-                flat_targets[:, col_mask].reshape(-1),
-                weight=self.nll_weight, reduction="mean", ignore_index=pad,
+                sel_logits, sel_targets,
+                weight=self.nll_weight, reduction="mean",
                 label_smoothing=self.label_smoothing)
 
-        group_losses = [
-            l for l in (masked_ce(full_mask_draw), masked_ce(~full_mask_draw))
-            if l is not None]
+        # full-mask regime weighted to dominate (it matches inference)
+        loss_full = ce(full_mask_draw)
+        loss_partial = ce(~full_mask_draw)
+        loss = 0.7 * (loss_full if loss_full is not None else 0.0) \
+            + 0.3 * (loss_partial if loss_partial is not None else 0.0)
 
-        return torch.stack(group_losses).mean()
+        if self._last_length_logits is not None:
+            loss = loss + self._length_w * self.length_loss(
+                self._last_length_logits, self._last_gold_lengths, self._last_src_lengths)
 
-    # -- inference -------------------------------------------------------------
+        return loss
+
+    # -- inference -----------------------------------------------------------
 
     def predict_max(self, enc_outs, lengths, max_seq_len=None, bos=None, eos=None,
                     context=None):
         """
-        Iterative (Mask-Predict) decoding: start from an all-<mask> slate,
-        run ``n_refinement_steps`` parallel decode rounds, remasking the
-        lowest-confidence slots (linear schedule) between rounds.
+        Iterative (Mask-Predict) decoding sized by the length head: predict each
+        word's target length, allocate exactly that many <mask> slots (freezing
+        the rest to <pad>), run ``n_refinement_steps`` parallel decode rounds
+        remasking the lowest-confidence slots between rounds.
 
         Parameters
         ===========
         enc_outs : tensor(src_seq_len x batch x hidden_size)
-        lengths : tensor(batch), source (char) lengths, used for cross-
-            attention masking (same role as `src_lengths` in `forward`).
+        lengths : tensor(batch), source (char) lengths, for cross-attention
+            masking and the length head (same role as `src_lengths` in forward).
         max_seq_len : int (optional), overrides `self.max_lemma_len`.
-        bos : accepted for interface symmetry with AttentionalDecoder;
-            unused (no autoregressive priming).
+        bos/eos : accepted for interface symmetry; termination is length-driven.
         context : tensor(batch x context_dim), optional.
         """
         eos = eos or self.label_encoder.get_eos()
+        pad = self.label_encoder.get_pad()
         mask_id = self.label_encoder.get_mask()
         L = max_seq_len or self.max_lemma_len
         batch = enc_outs.size(1)
         device = enc_outs.device
 
-        tokens = torch.full((L, batch), mask_id, dtype=torch.int64, device=device)
-        confidences = torch.zeros(L, batch, device=device)
+        # length head -> per-word slot count
+        length_logits = self._predict_lengths(enc_outs, lengths, context)
+        offset = length_logits.argmax(-1) - self.max_off
+        pred_len = (lengths + offset).clamp(1, L)
+
+        valid = self._valid_mask(pred_len)  # (L, batch) bool
+        tgt_key_padding_mask = ~valid.t()
         memory_key_padding_mask = ~torch_utils.make_length_mask(lengths)
 
+        tokens = torch.full((L, batch), pad, dtype=torch.int64, device=device)
+        tokens = tokens.masked_fill(valid, mask_id)
+        confidences = torch.zeros(L, batch, device=device)
+
         for step in range(self.n_refinement_steps):
-            logits = self._decode(tokens, enc_outs, None, memory_key_padding_mask,
-                                  context=context)
+            logits = self._decode(tokens, enc_outs, tgt_key_padding_mask,
+                                  memory_key_padding_mask, context=context)
             logprobs = F.log_softmax(logits, dim=-1)
             step_scores, step_preds = logprobs.max(-1)
 
@@ -331,17 +436,16 @@ class MaskedCharacterDecoder(nn.Module):
             confidences = torch.where(is_masked, step_scores, confidences)
 
             if step < self.n_refinement_steps - 1:
-                n_mask_next = round(L * (1 - (step + 1) / self.n_refinement_steps))
+                ratio = 1 - (step + 1) / self.n_refinement_steps
                 tokens = self._remask_lowest_confidence(
-                    tokens, confidences, n_mask_next, mask_id, eos)
+                    tokens, confidences, valid, ratio, mask_id)
 
-        active_len = self._active_length(tokens, eos, L)
         hyps, scores = [], []
         for i in range(batch):
-            seq = tokens[:, i].tolist()
+            n = int(pred_len[i].item())
+            seq = tokens[:n, i].tolist()
             hyps.append(self.label_encoder.stringify(seq))
-            n_active = max(int(active_len[i].item()), 1)
-            scores.append(float(confidences[:n_active, i].mean().item()))
+            scores.append(float(confidences[:max(n, 1), i].mean().item()))
 
         return hyps, scores
 
