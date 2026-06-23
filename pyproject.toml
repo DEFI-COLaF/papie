@@ -6,11 +6,12 @@ build-backend = "setuptools.build_meta"
 name = "pie-thunder"
 version = "0.0.0"
 dependencies = [
-  "lightning[pytorch-extra]>=2.5.0, <2.6.0",
-  "torchmetrics>=1.6.1, <1.7.0",
-  "torch>=2.5.0, <2.6.0",
-  "pytorch_optimizer>=3.3.4, <3.4.0",
-  "tensorboard>=2.19.0, <2.20.0"
+  # lightning[pytorch-extra] brings in jsonargparse[signatures] used by the CLI
+  "lightning[pytorch-extra]>=2.5.0, <2.7.0",
+  "torchmetrics>=1.7.0, <2.0.0",
+  "torch>=2.4.0, <2.8.0",
+  "pytorch_optimizer>=3.3.4, <4.0.0",
+  "tensorboard>=2.19.0, <2.21.0"
 ]
 requires-python = ">=3.10"
 authors = [
