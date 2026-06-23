@@ -14,6 +14,13 @@ class Task:
     # attentional decoder (lemma) and rejected for token-level tasks. <mask> is
     # required by the char-level masked (non-autoregressive) decoder.
     lower: bool = False
+    # Unicode normalization of this task's labels (mirrors the word/char input
+    # encoders' options on MultiLabelEncoder). utfnorm applies
+    # unicodedata.normalize(utfnorm_type, ...); drop_diacritics strips combining
+    # marks. Forwarded to the per-task LabelEncoder via Task.items().
+    utfnorm: bool = False
+    utfnorm_type: str = "NFKD"
+    drop_diacritics: bool = False
     eos: bool = False
     bos: bool = False
     mask: bool = False
