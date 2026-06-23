@@ -64,12 +64,21 @@ class LabelEncoder(object):
             eos=False,
             bos=False,
             mask=False,
+            encoding='char',
             reserved=(),  # FIXME Incompatible with loading from JSON if not empty
             **meta
     ):
 
         if level.lower() not in ('token', 'char'):
             raise ValueError("`level` must be 'token' or 'char'. Got ", level)
+
+        if encoding not in ('char', 'byte'):
+            raise ValueError("`encoding` must be 'char' or 'byte'. Got ", encoding)
+        if encoding == 'byte' and level.lower() != 'char':
+            # byte encoding splits each token into its UTF-8 bytes, which only
+            # makes sense for a char-level (sequence) encoder.
+            raise ValueError("`encoding='byte'` requires `level='char'`")
+        self.encoding = encoding
 
         self.meta = meta  # dictionary with other task-relevant information
         self.pad = constants.PAD if pad else None
@@ -123,6 +132,7 @@ class LabelEncoder(object):
             self.mask == other.mask and \
             self.max_size == other.max_size and \
             self.level == other.level and \
+            self.encoding == other.encoding and \
             self.lower == other.lower and \
             self.utfnorm == other.utfnorm and \
             self.drop_diacritics == other.drop_diacritics and \
@@ -144,12 +154,30 @@ class LabelEncoder(object):
             self.name, self.lower, self.utfnorm, self.utfnorm_type,
             self.level, length, self.fitted)
 
+    @staticmethod
+    def _byte_symbols():
+        """The 256 byte values as single latin-1 characters (round-trippable via
+        ``str.encode('latin-1')``), used as the fixed byte-encoding vocabulary."""
+        return [chr(b) for b in range(256)]
+
+    def _build_byte_vocab(self):
+        """Fixed vocabulary for byte encoding: reserved symbols + 256 bytes. No
+        data needed -- every byte is representable, so there is no <unk> miss and
+        no fitting from the corpus."""
+        self.inverse_table = list(self.reserved) + self._byte_symbols()
+        self.table = {sym: idx for idx, sym in enumerate(self.inverse_table)}
+        self.fitted = True
+
     def get_type_stats(self):
         """
         Compute number of known types, total number of types and ratio
         """
         if not self.fitted:
             raise ValueError("Vocabulary hasn't been computed yet")
+
+        if self.encoding == 'byte':  # fixed, exhaustive vocabulary -> no misses
+            n = len(self) - len(self.reserved)
+            return n, n, 1.0
 
         total_types = len(self.freqs)
         known_types = len(self) - len(self.reserved)
@@ -162,6 +190,10 @@ class LabelEncoder(object):
         if not self.fitted:
             raise ValueError("Vocabulary hasn't been computed yet")
 
+        if self.encoding == 'byte':
+            n = len(self) - len(self.reserved)
+            return n, n, 1.0
+
         total_tokens = sum(self.freqs.values())
         known_tokens = sum(self.freqs[w] for w in self.table)
         return known_tokens, total_tokens, known_tokens / total_tokens
@@ -169,6 +201,12 @@ class LabelEncoder(object):
     def add(self, seq):
         if self.fitted:
             raise ValueError("Already fitted")
+
+        if self.encoding == 'byte':
+            # fixed 256-symbol vocabulary: no need to accumulate char freqs,
+            # only keep the word-level known token set (as char-level does).
+            self.known_tokens.update(seq)
+            return
 
         postseq = self.preprocess(seq)
 
@@ -182,6 +220,10 @@ class LabelEncoder(object):
     def compute_vocab(self):
         if self.fitted:
             raise ValueError("Cannot compute vocabulary, already fitted")
+
+        if self.encoding == 'byte':
+            self._build_byte_vocab()
+            return
 
         if len(self.freqs) == 0:
             logger.warning("Computing vocabulary for empty encoder {}"
@@ -208,6 +250,10 @@ class LabelEncoder(object):
     def expand_vocab(self):
         if self.fitted:
             raise ValueError("Cannot expand vocabulary, already fitted")
+
+        if self.encoding == 'byte':  # vocabulary is fixed; nothing to expand
+            self._build_byte_vocab()
+            return
 
         # Check if there is room to add new symbols
         # size_original_vocab_noreserved = len(self.inverse_table) - len(self.reserved)
@@ -265,6 +311,8 @@ class LabelEncoder(object):
 
         Important when using the upper strategy
         """
+        if self.encoding == 'byte':  # case folding is meaningless over raw bytes
+            return
         # Get all new uppercase chars of lowercase chars in the vocab
         inp = self.inverse_table[len(self.reserved):]
         new_chars = list(map(
@@ -322,8 +370,16 @@ class LabelEncoder(object):
             if self.bos:
                 output.append(self.get_bos())
 
-            for tok in s:
-                output.append(self.table.get(tok, self.table[constants.UNK]))
+            if self.encoding == 'byte':
+                # split each token into its UTF-8 bytes (concatenating the bytes
+                # of each char == encoding the whole token); every byte is in the
+                # vocab so there is never an <unk> miss.
+                for tok in s:
+                    for b in tok.encode('utf-8'):
+                        output.append(self.table[chr(b)])
+            else:
+                for tok in s:
+                    output.append(self.table.get(tok, self.table[constants.UNK]))
 
             if self.eos:
                 output.append(self.get_eos())
@@ -343,6 +399,19 @@ class LabelEncoder(object):
     def inverse_transform(self, seq):
         if not self.fitted:
             raise ValueError("Vocabulary hasn't been computed yet")
+
+        if self.encoding == 'byte':
+            # Re-assemble the byte symbols (single latin-1 chars) into a bytes
+            # buffer and decode it as UTF-8. Reserved symbols (<pad>/<unk>/...
+            # are multi-char strings) are skipped. Returns the decoded text as a
+            # list of real characters so that ``''.join(...)`` rebuilds the
+            # string -- matching the char-encoding contract used by callers.
+            buf = bytearray()
+            for i in seq:
+                sym = self.inverse_table[i]
+                if len(sym) == 1:  # a byte symbol; reserved tokens are multi-char
+                    buf.append(ord(sym))
+            return list(buf.decode('utf-8', errors='replace'))
 
         return [self.inverse_table[i] for i in seq]
 
@@ -404,6 +473,7 @@ class LabelEncoder(object):
                 'pad': self.pad,
                 'meta': self.meta,
                 'level': self.level,
+                'encoding': self.encoding,
                 'lower': self.lower,
                 'utfnorm': self.utfnorm,
                 'utfnorm_type': self.utfnorm_type,
@@ -421,7 +491,8 @@ class LabelEncoder(object):
     def from_json(cls, obj):
         inst = cls(pad=obj['pad'], eos=obj['eos'], bos=obj['bos'],
                    mask=obj.get('mask', False),
-                   level=obj['level'], lower=obj['lower'],
+                   level=obj['level'], encoding=obj.get('encoding', 'char'),
+                   lower=obj['lower'],
                    max_size=obj['max_size'], min_freq=obj['min_freq'],
                    drop_diacritics=obj.get('drop_diacritics', False),
                    utfnorm=obj.get('utfnorm', False),
@@ -452,6 +523,7 @@ class MultiLabelEncoder(object):
             char_lower=False,
             char_eos=True,
             char_bos=True,
+            char_encoding='char',
             **sublekwargs
     ):
         self.word = LabelEncoder(
@@ -469,6 +541,7 @@ class MultiLabelEncoder(object):
             lower=char_lower,
             eos=char_eos,
             bos=char_bos,
+            encoding=char_encoding,
             **sublekwargs
         )
 
