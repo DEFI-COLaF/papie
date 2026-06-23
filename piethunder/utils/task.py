@@ -17,6 +17,9 @@ class Task:
     eos: bool = False
     bos: bool = False
     mask: bool = False
+    # 'char' (one symbol per character, vocab fit from data) or 'byte' (UTF-8
+    # bytes, fixed 256-symbol vocab, no <unk>). Only valid for level='char'.
+    encoding: Literal["char", "byte"] = "char"
     # MaskedCharacterDecoder hyperparameters (only used when decoder="masked")
     max_lemma_len: int = 20
     mask_decoder_num_layers: int = 2
