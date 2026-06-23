@@ -33,6 +33,10 @@ class Task:
     length_weight: float = 1.0
     length_weight_end: float = 0.3
     curriculum: bool = True
+    # source-copy initialization (Levenshtein-style) + length-beam reranking
+    copy_init: bool = False
+    copy_init_prob: float = 0.5
+    length_beam: int = 1
     # patience: int = None
     # threshold: float = None
     # evaluation: str = "accuracy"
