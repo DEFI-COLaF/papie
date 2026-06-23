@@ -22,9 +22,16 @@ class Task:
     mask_decoder_num_layers: int = 2
     mask_decoder_num_heads: int = 4
     mask_ratio: float = 0.3
-    full_mask_probability: float = 0.2
+    full_mask_probability: float = 0.5
+    full_mask_start: float = 0.0
     n_refinement_steps: int = 3
     label_smoothing: float = 0.1
+    pad_loss_weight: float = 0.1
+    # source-conditioned length head + masking/length curriculum
+    length_max_off: int = 10
+    length_weight: float = 1.0
+    length_weight_end: float = 0.3
+    curriculum: bool = True
     # patience: int = None
     # threshold: float = None
     # evaluation: str = "accuracy"
