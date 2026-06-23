@@ -1,5 +1,8 @@
 import json
 import os
+import re
+import warnings
+from collections import OrderedDict
 from copy import deepcopy
 
 import lightning as L
@@ -19,6 +22,19 @@ from piethunder.layers.encoder import RNNEncoder
 from piethunder.layers.decoders import LinearDecoder, AttentionalDecoder
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
+
+
+def quantize_dynamic(model, inplace=True):
+    """Apply INT8 dynamic quantization to the RNN and Linear layers for faster
+    CPU inference (no retraining, small accuracy delta). Opt-in.
+
+    ``inplace=True`` avoids a deepcopy of the (freshly-loaded) model: some
+    attached objects (e.g. the label encoder) aren't deepcopy-able. Quantized
+    RNNs are not ``nn.RNNBase`` subclasses, but ``RNNEmbedding`` only relies on
+    a PackedSequence-compatible forward, which they provide.
+    """
+    return torch.quantization.quantize_dynamic(
+        model, {nn.LSTM, nn.GRU, nn.Linear}, dtype=torch.qint8, inplace=inplace)
 
 
 def get_context(outs, wemb, wlen, context_type):
@@ -150,6 +166,18 @@ class PIEModel(nn.Module):
                 sent_hidden_size,
                 loss_ignore_index=-100
             )
+
+    def enable_cache(self, maxsize=100000):
+        """Enable the char-embedding cache for inference (see RNNEmbedding).
+
+        Exact: the char encoding is context-free, so cached output is identical
+        to uncached. Gives within-batch dedup and cross-request reuse."""
+        if self.cemb is not None and hasattr(self.cemb, 'enable_cache'):
+            self.cemb.enable_cache(maxsize)
+
+    def disable_cache(self):
+        if self.cemb is not None and hasattr(self.cemb, 'disable_cache'):
+            self.cemb.disable_cache()
 
     def forward(self, inputs, target_tasks, use_lm=False):
         word = inputs["word_ids"]
@@ -318,6 +346,178 @@ class PIEModel(nn.Module):
                     raise NotImplementedError
 
         return decoded_preds
+
+    def load_state_dict_from_pretrained(
+            self, label_encoder_pretrained, state_dict_pretrained, exclude=[]):
+        """Warm-start (fine-tuning) from a pretrained model's weights, copied
+        block-by-block and, where vocabularies differ, label-by-label.
+
+        Ported from pie.models.model.SimpleModel.load_state_dict_from_pretrained.
+        ``state_dict_pretrained`` is an *inner* PIEModel state_dict (keys like
+        ``cemb.*``, ``encoder.rnn.*``, ``<task>_decoder.*``, ``lm_*``) — i.e.
+        the converter's ``.state_dict.pt`` or a checkpoint's ``state_dict`` with
+        the ``model.`` prefix stripped. Copies into module references, so the
+        ``PIEEmbedding`` wrapper (which shares the same cemb/wemb objects) sees
+        the updates without extra handling.
+
+        Parameters
+        ==========
+        label_encoder_pretrained : MultiLabelEncoder of the pretrained model
+        state_dict_pretrained : OrderedDict of the pretrained inner PIEModel
+        exclude : list, parts to skip. Values: "wemb", "cemb", "cemb_rnn",
+            "sent_rnn", "lm", and any task name.
+        """
+        def get_module_state_dict(module_str, full_state_dict):
+            return OrderedDict({
+                k.replace(module_str, ""): v for k, v in full_state_dict.items()
+                if k.startswith(module_str)
+            })
+
+        def load_pretrained_module_in_block(module, module_name):
+            module_pretrained_state_dict = get_module_state_dict(
+                module_name + ".", state_dict_pretrained)
+            assert module_pretrained_state_dict, \
+                f"Module {module_name} not found in the pretrained state_dict"
+            module.load_state_dict(module_pretrained_state_dict)
+            print(f"Loaded module '{module_name}'")
+            return list(module_pretrained_state_dict.keys())
+
+        def load_state_dict_label_by_label(
+                module, module_str, labels_table_key, label_encoder_pretrained,
+                state_dict_pretrained, is_task=False, exclude_params_regex=None):
+            params_to_update = []
+            for param_tuples in [module.named_buffers(), module.named_parameters()]:
+                names = [
+                    p[0] for p in param_tuples
+                    if not (exclude_params_regex and re.search(exclude_params_regex, p[0]))
+                ]
+                if names:
+                    params_to_update.extend(names)
+
+            if is_task:
+                labels_dict_pretrained = label_encoder_pretrained.tasks[labels_table_key].table
+                labels_dict_current = self.label_encoder.tasks[labels_table_key].table
+            else:
+                labels_dict_pretrained = getattr(label_encoder_pretrained, labels_table_key).table
+                labels_dict_current = getattr(self.label_encoder, labels_table_key).table
+
+            nb_labels_new_model = len(labels_dict_current)
+            nb_pretrained_labels = len(labels_dict_pretrained)
+
+            total_updated = 0
+            for w, idx in labels_dict_pretrained.items():
+                if w in labels_dict_current:
+                    model_w_idx = labels_dict_current[w]
+                    for param_name in params_to_update:
+                        param_attr = module
+                        for param_part in param_name.split("."):
+                            param_attr = getattr(param_attr, param_part)
+                        param_attr.data[model_w_idx].copy_(
+                            state_dict_pretrained[f"{module_str}.{param_name}"][idx])
+                    total_updated += 1
+
+            print(f"Initialized {total_updated}/{nb_labels_new_model} params from "
+                  f"module {module_str} ({nb_pretrained_labels} in pretrained model)"
+                  f" - params {params_to_update} of module '{module_str}' loaded")
+            return {"total_updated": total_updated,
+                    "nb_labels_new_model": nb_labels_new_model,
+                    "nb_labels_pretrained": nb_pretrained_labels,
+                    "params_updated": params_to_update}
+
+        model_parts_to_load = ["wemb", "cemb", "cemb_rnn", "sent_rnn"]
+        if self.include_lm:
+            model_parts_to_load.append("lm")
+        model_parts_to_load.extend(list(self.tasks.keys()))
+        if exclude:
+            model_parts_to_load = [p for p in model_parts_to_load if p not in exclude]
+
+        model_params_loaded = []
+
+        # Word embeddings (label-by-label; pie-thunder wraps in WordEmbedding)
+        if "wemb" in model_parts_to_load and self.wemb is not None \
+                and "wemb.wemb.weight" in state_dict_pretrained:
+            load_stats = load_state_dict_label_by_label(
+                self.wemb, "wemb", "word",
+                label_encoder_pretrained, state_dict_pretrained)
+            model_params_loaded.extend([f"wemb.{p}" for p in load_stats['params_updated']])
+
+        # Character embeddings (label-by-label)
+        if "cemb" in model_parts_to_load:
+            load_stats = load_state_dict_label_by_label(
+                self.cemb.emb, "cemb.emb", "char",
+                label_encoder_pretrained, state_dict_pretrained)
+            model_params_loaded.extend([f"cemb.emb.{p}" for p in load_stats['params_updated']])
+
+        # Character-level RNN encoder (block)
+        if "cemb_rnn" in model_parts_to_load:
+            params_updated = load_pretrained_module_in_block(self.cemb.rnn, "cemb.rnn")
+            model_params_loaded.extend([f"cemb.rnn.{p}" for p in params_updated])
+
+        # Sentence-level RNN encoder (block)
+        if "sent_rnn" in model_parts_to_load:
+            params_updated = load_pretrained_module_in_block(self.encoder.rnn, "encoder.rnn")
+            model_params_loaded.extend([f"encoder.rnn.{p}" for p in params_updated])
+
+        # Language model heads (label-by-label over the word vocab)
+        if "lm" in model_parts_to_load:
+            for module_name, module in [("lm_fwd_decoder", self.lm_fwd_decoder),
+                                        ("lm_bwd_decoder", self.lm_bwd_decoder)]:
+                load_stats = load_state_dict_label_by_label(
+                    module, module_name, "word",
+                    label_encoder_pretrained, state_dict_pretrained)
+                model_params_loaded.extend(
+                    [f"{module_name}.{p}" for p in load_stats['params_updated']])
+
+        # Task-specific decoders
+        for tname in self.tasks.keys():
+            if tname not in model_parts_to_load:
+                continue
+            if tname not in label_encoder_pretrained.tasks:
+                found = False
+                for pre in list(label_encoder_pretrained.tasks.keys()):
+                    if tname.lower() == pre.lower():
+                        label_encoder_pretrained.tasks[tname] = label_encoder_pretrained.tasks[pre]
+                        found = True
+                        warnings.warn(
+                            f"Task {tname} not found in pretrained label encoder, but "
+                            f"{pre} was; loading {pre}'s params into {tname}.")
+                        break
+                if not found:
+                    warnings.warn(f"Task {tname} not found in the pretrained label encoder.")
+                    continue
+
+            decoder = self.decoders[tname]
+            module_name = tname + "_decoder"
+            if isinstance(decoder, LinearDecoder):
+                load_stats = load_state_dict_label_by_label(
+                    decoder, module_name, tname,
+                    label_encoder_pretrained, state_dict_pretrained, is_task=True)
+                model_params_loaded.extend(
+                    [f"{module_name}.{p}" for p in load_stats['params_updated']])
+            elif isinstance(decoder, AttentionalDecoder):
+                # label-related params (embs, proj, nll_weight) label-by-label
+                load_stats = load_state_dict_label_by_label(
+                    decoder, module_name, tname,
+                    label_encoder_pretrained, state_dict_pretrained, is_task=True,
+                    exclude_params_regex="^(rnn)|(attn)")
+                model_params_loaded.extend(
+                    [f"{module_name}.{p}" for p in load_stats['params_updated']])
+                # rnn + attn loaded in block (vocab-independent)
+                for sub in ("rnn", "attn"):
+                    params_updated = load_pretrained_module_in_block(
+                        getattr(decoder, sub), f"{module_name}.{sub}")
+                    model_params_loaded.extend(
+                        [f"{module_name}.{sub}.{p}" for p in params_updated])
+            else:
+                raise NotImplementedError(
+                    f"Can only warm-start Linear/Attentional decoders "
+                    f"(found {type(decoder)})")
+
+        # Report anything left uninitialized (kept at its fresh init)
+        not_loaded = set(self.state_dict().keys()).difference(set(model_params_loaded))
+        if not_loaded:
+            print("Not warm-started (left at init):\n\t- "
+                  + "\n\t- ".join(sorted(not_loaded)))
 
 
 class PieThunder(L.LightningModule):
@@ -660,5 +860,39 @@ class PieThunder(L.LightningModule):
         }
         target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
 
-        preds = self.model.predict(inputs, target_tasks, return_probs=False, use_lm=False)
+        # eval is already set during predict; inference_mode drops the autograd
+        # graph for the autoregressive (lemma) decoder loop
+        with torch.inference_mode():
+            preds = self.model.predict(inputs, target_tasks, return_probs=False, use_lm=False)
         return preds
+
+    # --- opt-in CPU inference levers ---------------------------------------
+
+    def enable_cache(self, maxsize=100000):
+        """Enable the char-embedding cache on the inner model (see RNNEmbedding)."""
+        self.model.enable_cache(maxsize)
+
+    def disable_cache(self):
+        self.model.disable_cache()
+
+    def quantize(self):
+        """In-place INT8 dynamic quantization of the inner model's RNN/Linear
+        layers for faster CPU inference. Call after loading, before predicting."""
+        quantize_dynamic(self.model, inplace=True)
+        return self
+
+    def init_from_pretrained(self, ckpt_path, exclude=[]):
+        """Warm-start this (freshly built) model from a pretrained pie-thunder
+        checkpoint, transferring weights block-/label-by-label so the two may
+        have different vocabularies or task sets. See
+        ``PIEModel.load_state_dict_from_pretrained``."""
+        ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+        # strip the LightningModule's "model." prefix to get inner PIEModel keys
+        inner = OrderedDict(
+            (k[len("model."):], v) for k, v in ckpt['state_dict'].items()
+            if k.startswith("model."))
+        mle_pre = ckpt['hyper_parameters']['multilabelencoder']
+        if not isinstance(mle_pre, MultiLabelEncoder):
+            mle_pre = MultiLabelEncoder.from_dict(mle_pre)
+        self.model.load_state_dict_from_pretrained(mle_pre, inner, exclude=exclude)
+        return self
