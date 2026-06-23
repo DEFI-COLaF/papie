@@ -595,6 +595,40 @@ class PieThunder(L.LightningModule):
             }
         }
 
+        # Char-level (lemma) accuracy is a word-level exact-match metric computed
+        # from free-running predictions (not the per-char MulticlassAccuracy
+        # above); accumulate hit/total counts over the eval epoch.
+        self._char_tasks = [t for t, task in self.tasks.items()
+                            if task['level'].lower() == 'char']
+        self._char_correct = {t: 0 for t in self._char_tasks}
+        self._char_total = {t: 0 for t in self._char_tasks}
+
+    def _eval_char_tasks(self, batch):
+        """Free-running (autoregressive) decode of char tasks and accumulate
+        exact word-level lemma matches vs gold (the real lemmatization metric,
+        same decoding as inference)."""
+        if not self._char_tasks:
+            return
+        inputs = {k: batch[k] for k in
+                  ("word_ids", "word_lengths", "char_ids", "char_lengths")}
+        with torch.inference_mode():
+            preds = self.model.predict(inputs, self._char_tasks, return_probs=False)
+        for t in self._char_tasks:
+            le = self.multilabelencoder.tasks[t]
+            gold = [lab for seq in batch["raw_tasks"][t] for lab in seq]
+            gold = le.preprocess(gold)  # match the form the model is trained to emit
+            for h, g in zip(preds[t], gold):
+                self._char_total[t] += 1
+                self._char_correct[t] += int(h == g)
+
+    def _log_char_accuracy(self, prefix):
+        for t in self._char_tasks:
+            total = self._char_total[t]
+            acc = (self._char_correct[t] / total) if total else 0.0
+            self.log(f"{prefix}_{t}_accuracy_all", acc, prog_bar=True)
+            self._char_correct[t] = 0
+            self._char_total[t] = 0
+
     def _reset_metrics(self):
         for metric_name, metric_dict in self.metrics.items():
             for subset_name, subset_dict in metric_dict.items():
@@ -682,6 +716,12 @@ class PieThunder(L.LightningModule):
 
         # Get true values and flatten token-level predictions
         for task in preds.keys():
+            # Char-level (lemma) accuracy is a sequence-generation metric, not a
+            # per-token classification; skip it here (loss still drives training
+            # and is logged/monitored). TODO: proper free-running lemma accuracy.
+            if task not in ["lm_fwd", "lm_bwd"] \
+                    and self.multilabelencoder.tasks[task].level.lower() == 'char':
+                continue
             if task in ["lm_fwd", "lm_bwd"]:
                 le = self.multilabelencoder.word
                 # Flatten targets + Filter out sentences with only 1 word
@@ -732,20 +772,31 @@ class PieThunder(L.LightningModule):
 
     def log_loss(self, total_loss, tasks_losses, prefix, batch_size, on_step=False, on_epoch=True, **log_kwargs):
         log_kwargs = {"on_step": on_step, "on_epoch": on_epoch, **log_kwargs}
-        self.log(f"{prefix}_loss_total", total_loss, batch_size=batch_size, **log_kwargs)
+        # total loss shown on the progress bar
+        self.log(f"{prefix}_loss_total", total_loss, batch_size=batch_size,
+                 prog_bar=True, **log_kwargs)
         for task, loss in tasks_losses.items():
             self.log(f"{prefix}_loss_{task}", loss, batch_size=batch_size, **log_kwargs)
 
     def log_metrics(self, prefix, on_step=False, on_epoch=True, **log_kwargs):
-        metrics_dict = {}
+        log_kwargs = {"on_step": on_step, "on_epoch": on_epoch, **log_kwargs}
         for metric_name, metric_dict in self.metrics.items():
             for subset_name, subset_dict in metric_dict.items():
                 for task_name, task_metric in subset_dict.items():
+                    # Only log metrics that were actually updated this epoch.
+                    # Skips: char-level (lemma) accuracy (handled separately via
+                    # exact match), the lm "known" metrics that are never
+                    # updated, and token subsets (known/unk/amb) that had no
+                    # samples this epoch. Avoids torchmetrics' spurious
+                    # "compute before update" warning.
+                    if getattr(task_metric, "_update_count", 0) == 0:
+                        continue
                     score = task_metric.compute()
                     metric_full_name = f"{prefix}_{task_name}_{metric_name}_{subset_name}"
-                    metrics_dict[metric_full_name] = score
-        log_kwargs = {"on_step": on_step, "on_epoch": on_epoch, **log_kwargs}
-        self.log_dict(metrics_dict, **log_kwargs)
+                    # surface the headline "all" accuracy of real tasks on the
+                    # progress bar (keep LM aux accuracies file-only)
+                    on_bar = subset_name == "all" and task_name not in ("lm_fwd", "lm_bwd")
+                    self.log(metric_full_name, score, prog_bar=on_bar, **log_kwargs)
 
     def training_step(self, batch, batch_idx):
         target_tasks = list(batch["tasks_encoded"])  # Names of the tasks to predict
@@ -757,8 +808,9 @@ class PieThunder(L.LightningModule):
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
 
-        # Log loss
-        self.log_loss(total_loss, tasks_losses, "train", len(batch["word_lengths"]))
+        # Log loss (per-step so the progress bar updates live during training)
+        self.log_loss(total_loss, tasks_losses, "train", len(batch["word_lengths"]),
+                      on_step=True, on_epoch=True)
 
         return total_loss
 
@@ -778,6 +830,8 @@ class PieThunder(L.LightningModule):
         # Compute metrics
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
         self.compute_metrics(batch, preds)
+        # word-level lemma (char) accuracy via free-running decode
+        self._eval_char_tasks(batch)
 
         return total_loss
 
@@ -794,6 +848,7 @@ class PieThunder(L.LightningModule):
 
         # Log metrics
         self.log_metrics("val")
+        self._log_char_accuracy("val")
 
         # Reset metrics
         self._reset_metrics()
@@ -815,6 +870,8 @@ class PieThunder(L.LightningModule):
         # Compute metrics
         preds = self.model.logits_to_preds(batch, logits, return_probs=False, decode=False)
         self.compute_metrics(batch, deepcopy(preds))
+        # word-level lemma (char) accuracy via free-running decode
+        self._eval_char_tasks(batch)
 
         # Decode predictions
         self.preds[batch_idx] = (self.model.decode_preds(preds), batch)
@@ -828,6 +885,7 @@ class PieThunder(L.LightningModule):
     def on_test_epoch_end(self):
         # Log metrics
         self.log_metrics("test")
+        self._log_char_accuracy("test")
 
         # Reset metrics
         self._reset_metrics()
@@ -845,6 +903,7 @@ class PieThunder(L.LightningModule):
                     results_dict["tasks"][task]["preds"].extend(pred)
                     results_dict["tasks"][task]["trues"].extend(ref_labels)
                     results_dict["tasks"][task]["tokens"].extend(ref_tokens)
+        os.makedirs(self.trainer.default_root_dir, exist_ok=True)
         with open(results_path, "w") as f:
             json.dump(results_dict, f)
 

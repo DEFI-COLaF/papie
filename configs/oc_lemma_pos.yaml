@@ -1,0 +1,138 @@
+seed_everything: 1
+
+# Joint lemma (char-level, attentional) + POS (token-level, linear) for the
+# Tolosa Treebank (Occitan, oc_gold-ud). Run scripts/run_oc_lemma_pos.sh, which
+# converts the .conllu files to TSV first.
+tasks:
+  # char-level lemmatizer: needs <bos>/<eos> on its target label encoder
+  - name: lemma
+    level: char
+    decoder: attentional
+    context: sentence
+    layer: -1
+    eos: true
+    bos: true
+  # token-level POS tagger
+  - name: pos
+    level: token
+    decoder: linear
+    context: sentence
+    layer: -1
+
+data:
+  path_train: "Tolosa_Treebank/oc_gold-ud-train.tsv"
+  path_val:   "Tolosa_Treebank/oc_gold-ud-dev.tsv"
+  path_test:  "Tolosa_Treebank/oc_gold-ud-test.tsv"
+
+  dataset_params:
+    all:
+      max_sent_len: 80
+
+  reader_params:
+    all:
+      header: true
+      tasks_columns:      # column index in the TSV (form is column 0)
+        lemma: 1
+        pos: 2
+
+  multilabelencoder:
+    # built from the training data and saved here on first run; reused if present
+    path: "mle_saves/oc_lemma_pos.json"
+    word_max_size: null
+    word_min_freq: 1
+    word_lower: false
+    char_max_size: null
+    char_min_freq: 1
+    char_lower: false
+    noise_strategies:
+      uppercase:
+        apply: false
+        ratio: 0.10
+
+  dataloader_hparams:
+    all:
+      batch_size: 32
+      num_workers: 4
+    train:
+      shuffle: true
+    val:
+      shuffle: false
+    test:
+      shuffle: false
+
+model:
+  include_lm: true
+
+  model_config:
+    wemb_dim: 0              # char-driven (good for morphology / OOV)
+    cemb_dim: 200
+    cemb_layers: 2
+    sent_layers: 2
+    sent_hidden_size: 256
+    rnn_cell: LSTM
+    dropout: 0.25
+
+  # Loss weighting is neutralized (factor/min_weight 1.0) so both target tasks
+  # keep weight 1.0; only the LM auxiliary is down-weighted. monitor: loss
+  # avoids comparing metric modules.
+  task_scheduler_config:
+    monitor: "loss"
+    factor: 1.0
+    patience: 1000
+    threshold: 0.0
+    min_weight: 1.0
+    lm_schedule:
+      weight: 0.2
+      mode: min
+
+  optimizer_config:
+    name: "Ranger"
+    lr: 0.001
+
+  lr_scheduler_config:
+    name: "ReduceLROnPlateau"
+    monitor: "val_loss_total"
+    mode: min
+    factor: 0.5
+    patience: 2
+    min_lr: 0.000001
+
+trainer:
+  accelerator: cpu
+  max_epochs: 50
+  # how often (in optimizer steps = batches, no grad accumulation here) metrics
+  # are written to the loggers. 1 = report every batch; raise it (e.g. 10/50)
+  # to log less frequently on larger datasets.
+  log_every_n_steps: 1
+  gradient_clip_val: 5.0
+  num_sanity_val_steps: 0
+  precision: "32-true"
+  enable_progress_bar: true
+  enable_checkpointing: true
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: "val_loss_total"
+        mode: min
+        min_delta: 0.0001
+        patience: 5
+        check_finite: true
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      # select the best lemmatizer by word-level lemma accuracy on dev
+      init_args:
+        monitor: "val_lemma_accuracy_all"
+        mode: max
+        save_top_k: 1
+        save_last: true
+        dirpath: "models/oc_lemma_pos/"
+        filename: "oc-lemma-pos-{epoch:02d}-{val_lemma_accuracy_all:.4f}"
+  logger:
+    - class_path: lightning.pytorch.loggers.CSVLogger
+      init_args:
+        save_dir: "lightning_logs/"
+        name: "oc_lemma_pos"
+    - class_path: lightning.pytorch.loggers.TensorBoardLogger
+      init_args:
+        save_dir: "lightning_logs/"
+        sub_dir: "tb_logs"
+        name: "oc_lemma_pos"
