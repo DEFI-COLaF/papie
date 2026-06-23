@@ -63,6 +63,7 @@ class LabelEncoder(object):
             pad=True,
             eos=False,
             bos=False,
+            mask=False,
             reserved=(),  # FIXME Incompatible with loading from JSON if not empty
             **meta
     ):
@@ -74,6 +75,7 @@ class LabelEncoder(object):
         self.pad = constants.PAD if pad else None
         self.eos = constants.EOS if eos else None
         self.bos = constants.BOS if bos else None
+        self.mask = constants.MASK if mask else None
         self.lower = lower
         self.utfnorm = utfnorm
         self.utfnorm_type = utfnorm_type
@@ -87,7 +89,7 @@ class LabelEncoder(object):
         self.level = level.lower()
         self.name = name
         self.reserved = reserved + (constants.UNK,)  # always use <unk>
-        self.reserved += tuple([sym for sym in [self.eos, self.pad, self.bos] if sym])
+        self.reserved += tuple([sym for sym in [self.eos, self.pad, self.bos, self.mask] if sym])
         self.freqs = Counter()
         self.known_tokens = set()  # for char-level dicts, keep word-level known tokens
         self.table = None
@@ -118,6 +120,7 @@ class LabelEncoder(object):
         return self.pad == other.pad and \
             self.eos == other.eos and \
             self.bos == other.bos and \
+            self.mask == other.mask and \
             self.max_size == other.max_size and \
             self.level == other.level and \
             self.lower == other.lower and \
@@ -387,6 +390,9 @@ class LabelEncoder(object):
     def get_unk(self):
         return self._get_sym(constants.UNK)
 
+    def get_mask(self):
+        return self._get_sym(constants.MASK)
+
     def jsonify(self):
         if not self.fitted:
             raise ValueError("Attempted to serialize unfitted encoder")
@@ -394,6 +400,7 @@ class LabelEncoder(object):
         return {'name': self.name,
                 'eos': self.eos,
                 'bos': self.bos,
+                'mask': self.mask,
                 'pad': self.pad,
                 'meta': self.meta,
                 'level': self.level,
@@ -413,6 +420,7 @@ class LabelEncoder(object):
     @classmethod
     def from_json(cls, obj):
         inst = cls(pad=obj['pad'], eos=obj['eos'], bos=obj['bos'],
+                   mask=obj.get('mask', False),
                    level=obj['level'], lower=obj['lower'],
                    max_size=obj['max_size'], min_freq=obj['min_freq'],
                    drop_diacritics=obj.get('drop_diacritics', False),
@@ -507,10 +515,10 @@ class MultiLabelEncoder(object):
     def add_task(self, name, **meta):
         self.tasks[name] = LabelEncoder(name=name, **meta)
 
-        # check <eos> <bos> (not suitable for linear models)
-        if meta['level'].lower() != 'char' and (meta.get('eos') or meta.get('bos')):
+        # check <eos> <bos> <mask> (not suitable for linear models)
+        if meta['level'].lower() != 'char' and (meta.get('eos') or meta.get('bos') or meta.get('mask')):
             raise ValueError(
-                ('[Task: {task}] => `bos` and `eos` options are '
+                ('[Task: {task}] => `bos`, `eos` and `mask` options are '
                  'only compatible with char-level tasks but got '
                  'level: "{level}". Aborting!!!').format(
                     task=name, level=meta['level']))
