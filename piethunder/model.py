@@ -16,9 +16,25 @@ from piethunder.utils import torch_utils
 from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
-from piethunder.layers.decoders import LinearDecoder
+from piethunder.layers.decoders import LinearDecoder, AttentionalDecoder
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
+
+
+def get_context(outs, wemb, wlen, context_type):
+    """Build the per-word context vector fed to a contextual (attentional)
+    decoder, flattening the padded sentence batch to a flat word batch.
+    Mirrors pie.models.model.get_context."""
+    if context_type.lower() == 'sentence':
+        return torch_utils.flatten_padded_batch(outs, wlen)
+    elif context_type.lower() == 'word':
+        return torch_utils.flatten_padded_batch(wemb, wlen)
+    elif context_type.lower() == 'both':
+        outs = torch_utils.flatten_padded_batch(outs, wlen)
+        wemb = torch_utils.flatten_padded_batch(wemb, wlen)
+        return torch.cat([outs, wemb], -1)
+    else:
+        return None
 
 
 class PIEModel(nn.Module):
@@ -79,17 +95,26 @@ class PIEModel(nn.Module):
         for tname, task in self.tasks.items():
 
             if task['level'].lower() == 'char':
-                raise NotImplementedError(f"char-level decoders not implemented yet")
-                # if task['decoder'].lower() == 'linear':
-                #     raise NotImplementedError(f"No LinearDecoder for char-level tasks yet")
-                # elif task['decoder'].lower() == 'crf':
-                #     raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
-                # elif task['decoder'].lower() == 'attentional':
-                #     raise NotImplementedError(f"No AttentionalDecoder for char-level tasks yet")
-                # else:
-                #     raise ValueError(
-                #         "Unknown decoder type {} for char-level task: {}".format(
-                #             task['decoder'], tname))
+                if task['decoder'].lower() == 'attentional':
+                    context_dim = 0
+                    if task['context'].lower() == 'sentence':
+                        context_dim = sent_hidden_size * 2  # bidirectional encoder
+                    elif task['context'].lower() == 'word':
+                        context_dim = wemb_dim
+                    elif task['context'].lower() == 'both':
+                        context_dim = sent_hidden_size * 2 + wemb_dim
+                    decoder = AttentionalDecoder(
+                        label_encoder.tasks[tname], cemb_dim,
+                        self.cemb.embedding_dim, context_dim=context_dim,
+                        num_layers=cemb_layers, cell=rnn_cell, dropout=self.dropout)
+                elif task['decoder'].lower() == 'crf':
+                    raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
+                elif task['decoder'].lower() == 'linear':
+                    raise NotImplementedError(f"No LinearDecoder for char-level tasks yet")
+                else:
+                    raise ValueError(
+                        "Unknown decoder type {} for char-level task: {}".format(
+                            task['decoder'], tname))
 
             elif task['level'].lower() == 'token':
                 # linear
@@ -135,7 +160,7 @@ class PIEModel(nn.Module):
         logits = {}
 
         # Embedding
-        emb, _ = self.embedding(word, wlen, char, clen)
+        emb, (wemb, cemb, cemb_outs) = self.embedding(word, wlen, char, clen)
 
         # Encoder
         emb = F.dropout(emb, p=self.dropout, training=self.training)
@@ -147,7 +172,19 @@ class PIEModel(nn.Module):
             # outs = F.dropout(outs, p=0, training=self.training)
             decoder = self.decoders[task]
             if self.tasks[task]['level'].lower() == 'char':
-                raise NotImplementedError
+                # Teacher-forced logits for the attentional (lemma) decoder.
+                # Needs the gold target char sequence, hence the full batch.
+                if isinstance(decoder, AttentionalDecoder):
+                    target = inputs["tasks_encoded"][task]
+                    length = inputs["tasks_lengths"][task]
+                    cemb_outs_d = F.dropout(
+                        cemb_outs, p=self.dropout, training=self.training)
+                    context = get_context(
+                        outs, wemb, wlen, self.tasks[task]['context'])
+                    logits[task] = decoder(
+                        target, length, cemb_outs_d, clen, context=context)
+                else:
+                    raise NotImplementedError
             else:  # "token"
                 if isinstance(decoder, LinearDecoder):
                     logits[task] = decoder(outs)
@@ -172,9 +209,46 @@ class PIEModel(nn.Module):
         """
         inputs : DataLoader batch
         tasks : list of str, tasks to predict
+
+        Char-level (attentional) tasks are decoded autoregressively with
+        ``predict_max`` (no gold targets needed); token-level tasks reuse the
+        teacher-forcing-free linear path via ``logits_to_preds``.
         """
-        logits = self(inputs, target_tasks, use_lm)
-        return self.logits_to_preds(inputs, logits, return_probs)
+        word = inputs["word_ids"]
+        wlen = inputs["word_lengths"]
+        char = inputs["char_ids"]
+        clen = inputs["char_lengths"]
+
+        # Are there any char-level tasks to decode autoregressively?
+        char_tasks = [t for t in target_tasks
+                      if self.label_encoder.tasks[t].level.lower() == 'char']
+        token_tasks = [t for t in target_tasks if t not in char_tasks]
+
+        preds, probs = {}, {}
+
+        if char_tasks:
+            emb, (wemb, cemb, cemb_outs) = self.embedding(word, wlen, char, clen)
+            enc_outs = self.encoder(emb, wlen)
+            for task in char_tasks:
+                decoder = self.decoders[task]
+                outs = enc_outs[self.tasks[task]['layer']]
+                context = get_context(outs, wemb, wlen, self.tasks[task]['context'])
+                hyps, prob = decoder.predict_max(cemb_outs, clen, context=context)
+                # stringify() returns the list of char tokens; join into a string
+                hyps = [''.join(hyp) for hyp in hyps]
+                preds[task] = hyps
+                probs[task] = prob
+
+        if token_tasks:
+            logits = self(inputs, token_tasks, use_lm)
+            tok_preds, tok_probs = self.logits_to_preds(
+                inputs, logits, return_probs=True)
+            preds.update(tok_preds)
+            probs.update(tok_probs)
+
+        if return_probs:
+            return preds, probs
+        return preds
 
     def logits_to_preds(self, inputs, task_to_logits, return_probs=False, decode=True):
         preds = {}
@@ -194,8 +268,23 @@ class PIEModel(nn.Module):
                     hyps, prob = decoder.logits_to_preds(logits, wlen, decode=decode)
                 else:
                     raise NotImplementedError
-            else:
-                raise NotImplementedError
+            else:  # char-level (teacher-forced argmax; for eval/metrics only)
+                if isinstance(decoder, AttentionalDecoder):
+                    # logits: (seq_len x batch_words x vocab); forward dropped <bos>
+                    scores, ids = torch.max(F.softmax(logits, dim=-1), dim=-1)
+                    scores, ids = scores.transpose(0, 1), ids.transpose(0, 1)
+                    lengths = inputs.get("tasks_lengths", {}).get(task)
+                    le = self.label_encoder.tasks[task]
+                    hyps, prob = [], []
+                    for i in range(ids.size(0)):
+                        seq = ids[i]
+                        if lengths is not None:
+                            seq = seq[:max(int(lengths[i]) - 1, 0)]
+                        seq = seq.tolist()
+                        hyps.append(le.inverse_transform(seq) if decode else seq)
+                        prob.append(scores[i].tolist())
+                else:
+                    raise NotImplementedError
             preds[task] = hyps
             probs[task] = prob
 
@@ -220,8 +309,13 @@ class PIEModel(nn.Module):
                     decoded_preds[task] = decoder.decode_preds(preds)
                 else:
                     raise NotImplementedError
-            else:
-                raise NotImplementedError
+            else:  # char-level: join per-word char ids into strings
+                if isinstance(decoder, AttentionalDecoder):
+                    le = self.label_encoder.tasks[task]
+                    decoded_preds[task] = [''.join(le.inverse_transform(seq))
+                                           for seq in preds]
+                else:
+                    raise NotImplementedError
 
         return decoded_preds
 
@@ -346,7 +440,10 @@ class PieThunder(L.LightningModule):
             decoder = self.model.decoders[task]
             target = batch["tasks_encoded"][task]
             if self.tasks[task]['level'].lower() == 'char':
-                raise NotImplementedError
+                if isinstance(decoder, AttentionalDecoder):
+                    tasks_losses[task] = decoder.loss(logits_dict[task], target)
+                else:
+                    raise NotImplementedError
             else:  # "token"
                 if isinstance(decoder, LinearDecoder):
                     tasks_losses[task] = decoder.loss(logits_dict[task], target)
@@ -451,17 +548,11 @@ class PieThunder(L.LightningModule):
         self.log_dict(metrics_dict, **log_kwargs)
 
     def training_step(self, batch, batch_idx):
-        # inputs, target_tasks = batch
-        inputs = {
-            "word_ids": batch["word_ids"],
-            "word_lengths": batch["word_lengths"],
-            "char_ids": batch["char_ids"],
-            "char_lengths": batch["char_lengths"]
-        }
         target_tasks = list(batch["tasks_encoded"])  # Names of the tasks to predict
 
-        # Pass through the model
-        logits = self.model(inputs, target_tasks)
+        # Pass through the model (full batch: char-level decoders need the gold
+        # target sequences for teacher forcing)
+        logits = self.model(batch, target_tasks)
 
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)

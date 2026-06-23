@@ -10,6 +10,14 @@ class Task:
     context: Literal["none", "word", "sentence", "both"] = "sentence"
     layer: int = -1
     target: bool = True
+
+    def __getitem__(self, key):
+        """Allow dict-style access (e.g. ``task['level']``) on top of attribute
+        access, so model code can treat tasks uniformly as mappings."""
+        return getattr(self, key)
+
+    def get(self, key, default=None):
+        return getattr(self, key, default)
     # bos: bool = True
     # eos: bool = True
     # lower: bool = True
