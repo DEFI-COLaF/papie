@@ -37,6 +37,8 @@ classifiers = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0.0"]
+# W&B logging (opt-in; gen_bench.py --wandb / a WandbLogger in the config)
+wandb = ["wandb>=0.16, <0.19"]
 
 [project.scripts]
 piethunder = "piethunder.cli:cli_main"
