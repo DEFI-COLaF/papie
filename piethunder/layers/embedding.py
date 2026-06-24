@@ -236,8 +236,156 @@ class RNNEmbedding(nn.Module):
         return emb, outs
 
 
+class ByT5Embedding(nn.Module):
+    """Frozen ByT5 (HuggingFace) source encoder, a drop-in replacement for
+    ``RNNEmbedding``.
+
+    Encodes each sentence's raw bytes *contextually* (the whole sentence at
+    once, so every byte attends over the full sentence) with the **first
+    ``num_layers`` encoder blocks** of a frozen ByT5, then derives the per-word
+    representations the rest of the model expects:
+
+    - ``emb``  : ``(longest_sentence_words, batch_sentences, output_dim)`` -- a
+      masked mean-pool of each word's byte states (feeds the sentence encoder or,
+      with the encoder bypassed, the decoders directly).
+    - ``outs`` : ``(longest_word_bytes, batch_words, output_dim)`` -- the per-byte
+      states sliced per word, for the lemma decoder's cross-attention.
+    - ``src_lengths`` : ``(batch_words,)`` -- per-word byte length (replaces the
+      char lengths for the decoder's attention masking / length head).
+
+    ByT5 maps a UTF-8 byte ``b`` to id ``b + 3`` (``pad=0, eos=1, unk=2``). The
+    byte ids and per-word spans are built manually (not via the tokenizer) so the
+    byte->word alignment is exact. The frozen ByT5 weights are **not** saved in
+    our checkpoint (re-loaded from HF at construction); only the trainable
+    projection head is. Context-dependent, so the inference cache does not apply.
+    """
+
+    # ByT5 byte vocabulary offset and reserved ids.
+    _PAD_ID = 0
+    _EOS_ID = 1
+    _BYTE_OFFSET = 3
+    _SPACE_ID = 32 + 3  # space byte (0x20) -> id 35
+
+    def __init__(self, model_name="google/byt5-small", num_layers=1,
+                 output_dim=400, dropout=0.0):
+        super().__init__()
+        from transformers import T5EncoderModel  # lazy: optional dependency
+
+        self.model_name = model_name
+        self.num_layers = num_layers
+        self.embedding_dim = output_dim
+
+        byt5 = T5EncoderModel.from_pretrained(model_name)
+        # keep only the first ``num_layers`` encoder blocks
+        byt5.encoder.block = byt5.encoder.block[:num_layers]
+        byt5.config.num_layers = num_layers
+        for p in byt5.parameters():
+            p.requires_grad_(False)
+        byt5.eval()
+        self.byt5 = byt5
+
+        byt5_hidden = byt5.config.d_model
+        # trainable adaptation head (truncated T5 states aren't final-depth scaled)
+        self.proj = nn.Linear(byt5_hidden, output_dim)
+        self.norm = nn.LayerNorm(output_dim)
+        self.drop = nn.Dropout(dropout)
+
+    def train(self, mode=True):
+        # keep the frozen ByT5 in eval mode (no dropout) regardless of the
+        # parent module's train/eval state.
+        super().train(mode)
+        self.byt5.eval()
+        return self
+
+    def enable_cache(self, maxsize=100000):
+        import warnings
+        warnings.warn("ByT5Embedding encodes per-sentence (context-dependent); "
+                      "the char-embedding cache is not applicable and stays off.")
+
+    def disable_cache(self):
+        pass
+
+    # -- checkpoint: exclude the frozen ByT5 weights -------------------------
+
+    def state_dict(self, *args, **kwargs):
+        sd = super().state_dict(*args, **kwargs)
+        for k in [k for k in sd if ".byt5." in f".{k}"]:
+            del sd[k]
+        return sd
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        # ByT5 is frozen and rebuilt from HF in __init__, so it is absent from
+        # saved checkpoints. Re-inject its current weights so strict loading
+        # doesn't flag them as missing.
+        for k, v in self.byt5.state_dict().items():
+            state_dict.setdefault(f"{prefix}byt5.{k}", v)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict,
+            missing_keys, unexpected_keys, error_msgs)
+
+    # -- forward -------------------------------------------------------------
+
+    def _build_byte_inputs(self, raw_words, device):
+        """Build padded ByT5 byte ids + attention mask for each sentence and the
+        flat (sentence-major) list of per-word ``(sent_idx, start, end)`` byte
+        spans."""
+        seqs, word_index = [], []
+        for s_idx, words in enumerate(raw_words):
+            ids = []
+            for w_i, w in enumerate(words):
+                if w_i > 0:
+                    ids.append(self._SPACE_ID)
+                start = len(ids)
+                ids.extend(b + self._BYTE_OFFSET for b in w.encode("utf-8"))
+                word_index.append((s_idx, start, len(ids)))
+            ids.append(self._EOS_ID)
+            seqs.append(ids)
+
+        max_len = max(len(s) for s in seqs)
+        input_ids = torch.full((len(seqs), max_len), self._PAD_ID,
+                               dtype=torch.int64, device=device)
+        attn = torch.zeros((len(seqs), max_len), dtype=torch.int64, device=device)
+        for i, s in enumerate(seqs):
+            input_ids[i, :len(s)] = torch.tensor(s, dtype=torch.int64, device=device)
+            attn[i, :len(s)] = 1
+        return input_ids, attn, word_index
+
+    def forward(self, raw_words, nwords):
+        """raw_words: List[List[str]] (sentence-major). nwords: (batch_sentences,).
+
+        Returns ``(emb, outs, src_lengths)`` -- see the class docstring."""
+        device = nwords.device
+        input_ids, attn, word_index = self._build_byte_inputs(raw_words, device)
+
+        with torch.no_grad():
+            hidden = self.byt5(input_ids=input_ids,
+                               attention_mask=attn).last_hidden_state
+        proj = self.drop(self.norm(self.proj(hidden)))  # (B, max_len, output_dim)
+
+        emb_list, word_states, src_lengths = [], [], []
+        for s_idx, start, end in word_index:
+            span = proj[s_idx, start:end, :]
+            if span.size(0) == 0:  # defensive: empty word form
+                span = proj.new_zeros(1, self.embedding_dim)
+            emb_list.append(span.mean(0))
+            word_states.append(span)
+            src_lengths.append(span.size(0))
+
+        emb_flat = torch.stack(emb_list, 0)  # (total_words, output_dim)
+        max_bl = max(src_lengths)
+        outs = proj.new_zeros(max_bl, len(word_states), self.embedding_dim)
+        for i, st in enumerate(word_states):
+            outs[:st.size(0), i, :] = st
+        src_lengths = torch.tensor(src_lengths, dtype=torch.int64, device=device)
+
+        emb = torch_utils.pad_flat_batch(emb_flat, nwords, maxlen=int(nwords.max().item()))
+        return emb, outs, src_lengths
+
+
 class PIEEmbedding(nn.Module):
-    """Embedding module consisting of an optional word embedding layer and a mandatory RNNEmbedding module"""
+    """Embedding module consisting of an optional word embedding layer and a
+    mandatory char-level module (``RNNEmbedding`` or ``ByT5Embedding``)."""
     def __init__(self, wemb_embedding, cemb_rnn_embedding):
         # TODO Docstring + typing
         super().__init__()
@@ -249,15 +397,20 @@ class PIEEmbedding(nn.Module):
             self.embedding_dim += self.wemb.embedding_dim
         self.embedding_dim += self.cemb_rnn.embedding_dim
 
-    def forward(self, word, wlen, char, clen):
+    def forward(self, word, wlen, char, clen, raw_words=None):
         # TODO Add docstring
         wemb, cemb, cemb_outs = None, None, None
 
         if self.wemb is not None:
             wemb = self.wemb(word)
 
-        # cemb_outs: (seq_len x batch x emb_dim)
-        cemb, cemb_outs = self.cemb_rnn(char, clen, wlen)
+        # cemb_outs: (seq_len x batch x emb_dim); src_lengths: per-word source
+        # (char or byte) lengths for the lemma decoder's attention masking.
+        if isinstance(self.cemb_rnn, ByT5Embedding):
+            cemb, cemb_outs, src_lengths = self.cemb_rnn(raw_words, wlen)
+        else:
+            cemb, cemb_outs = self.cemb_rnn(char, clen, wlen)
+            src_lengths = clen
 
         if wemb is None:
             emb = cemb
@@ -265,5 +418,5 @@ class PIEEmbedding(nn.Module):
             # Concatenate
             emb = torch.cat([wemb, cemb], dim=-1)
 
-        return emb, (wemb, cemb, cemb_outs)
+        return emb, (wemb, cemb, cemb_outs, src_lengths)
 

@@ -105,6 +105,7 @@ class MaskedCharacterDecoder(nn.Module):
                  length_weight=1.0,
                  length_weight_end=0.3,
                  curriculum=True,
+                 curriculum_max_epochs=None,
                  copy_init=False,
                  copy_init_prob=0.5,
                  length_beam=1):
@@ -126,6 +127,7 @@ class MaskedCharacterDecoder(nn.Module):
         self.length_weight = length_weight
         self.length_weight_end = length_weight_end
         self.curriculum = curriculum
+        self.curriculum_max_epochs = None
         self.copy_init = copy_init
         self.copy_init_prob = copy_init_prob
         self.length_beam = length_beam

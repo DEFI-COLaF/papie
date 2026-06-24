@@ -20,7 +20,10 @@ from piethunder.utils import torch_utils
 from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
-from piethunder.layers.decoders import LinearDecoder, AttentionalDecoder, MaskedCharacterDecoder
+from piethunder.layers.decoders import (
+    LinearDecoder, AttentionalDecoder, AdvancedAttentionalDecoder,
+    MaskedCharacterDecoder, LevenshteinDecoder)
+from piethunder.callbacks import PieProgressBar
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
 
@@ -66,15 +69,31 @@ class PIEModel(nn.Module):
             sent_hidden_size,
             include_lm,
             rnn_cell="GRU",
-            dropout=0.0
+            dropout=0.0,
+            use_byt5=False,
+            byt5_model_name="google/byt5-small",
+            byt5_num_layers=1,
+            byt5_output_dim=None,
+            use_sentence_encoder=True
     ):
         super().__init__()
 
         self.label_encoder = label_encoder
         self.tasks = tasks
         self.include_lm = include_lm
+        self.use_byt5 = use_byt5
+        self.use_sentence_encoder = use_sentence_encoder
 
         self.dropout = dropout
+
+        if not use_sentence_encoder and not use_byt5:
+            raise ValueError(
+                "use_sentence_encoder=False is only supported with use_byt5=True "
+                "(ByT5 already contextualizes; the char BiRNN does not).")
+        if not use_sentence_encoder and include_lm:
+            raise ValueError(
+                "The bidirectional LM heads assume the sentence encoder's "
+                "fwd/bwd split; set include_lm=False when use_sentence_encoder=False.")
 
         # Define all layers
 
@@ -88,24 +107,38 @@ class PIEModel(nn.Module):
                 dropout=self.dropout
             )
 
-        self.cemb = embedding.RNNEmbedding(
-            num_embeddings=len(label_encoder.char),
-            embedding_dim=cemb_dim,
-            padding_idx=label_encoder.char.get_pad(),
-            dropout=self.dropout,
-            num_layers=cemb_layers,
-            cell=rnn_cell
-        )
+        if use_byt5:
+            self.cemb = embedding.ByT5Embedding(
+                model_name=byt5_model_name,
+                num_layers=byt5_num_layers,
+                output_dim=byt5_output_dim or (cemb_dim * 2),
+                dropout=self.dropout
+            )
+        else:
+            self.cemb = embedding.RNNEmbedding(
+                num_embeddings=len(label_encoder.char),
+                embedding_dim=cemb_dim,
+                padding_idx=label_encoder.char.get_pad(),
+                dropout=self.dropout,
+                num_layers=cemb_layers,
+                cell=rnn_cell
+            )
         self.embedding = embedding.PIEEmbedding(self.wemb, self.cemb)
 
-        # Sentence-level RNN
-        self.encoder = RNNEncoder(
-            in_size=self.embedding.embedding_dim,
-            hidden_size=sent_hidden_size,
-            num_layers=sent_layers,
-            dropout=self.dropout,
-            cell=rnn_cell
-        )
+        # Sentence-level RNN (optional: ByT5 already contextualizes per-sentence,
+        # so it can be bypassed -- the per-word ByT5 vectors feed decoders directly)
+        if use_sentence_encoder:
+            self.encoder = RNNEncoder(
+                in_size=self.embedding.embedding_dim,
+                hidden_size=sent_hidden_size,
+                num_layers=sent_layers,
+                dropout=self.dropout,
+                cell=rnn_cell
+            )
+            enc_out_dim = sent_hidden_size * 2  # bidirectional encoder
+        else:
+            self.encoder = None
+            enc_out_dim = self.embedding.embedding_dim
 
         # Decoders
         decoders = {}
@@ -115,23 +148,50 @@ class PIEModel(nn.Module):
                 if task['decoder'].lower() == 'attentional':
                     context_dim = 0
                     if task['context'].lower() == 'sentence':
-                        context_dim = sent_hidden_size * 2  # bidirectional encoder
+                        context_dim = enc_out_dim  # bidirectional encoder
                     elif task['context'].lower() == 'word':
                         context_dim = wemb_dim
                     elif task['context'].lower() == 'both':
-                        context_dim = sent_hidden_size * 2 + wemb_dim
+                        context_dim = enc_out_dim + wemb_dim
                     decoder = AttentionalDecoder(
                         label_encoder.tasks[tname], cemb_dim,
                         self.cemb.embedding_dim, context_dim=context_dim,
                         num_layers=cemb_layers, cell=rnn_cell, dropout=self.dropout)
-                elif task['decoder'].lower() == 'masked':
+                elif task['decoder'].lower() == 'advanced_attentional':
+                    if use_byt5 and task.get('use_copy', True):
+                        raise ValueError(
+                            "use_copy needs char-aligned source states; it is "
+                            "unsupported with use_byt5 (byte-aligned source ids).")
                     context_dim = 0
                     if task['context'].lower() == 'sentence':
-                        context_dim = sent_hidden_size * 2  # bidirectional encoder
+                        context_dim = enc_out_dim
                     elif task['context'].lower() == 'word':
                         context_dim = wemb_dim
                     elif task['context'].lower() == 'both':
-                        context_dim = sent_hidden_size * 2 + wemb_dim
+                        context_dim = enc_out_dim + wemb_dim
+                    decoder = AdvancedAttentionalDecoder(
+                        label_encoder.tasks[tname], cemb_dim,
+                        self.cemb.embedding_dim, context_dim=context_dim,
+                        num_layers=cemb_layers, cell=rnn_cell, dropout=self.dropout,
+                        use_copy=task.get('use_copy', True),
+                        source_init=task.get('source_init', True),
+                        scheduled_sampling=task.get('scheduled_sampling', 0.0),
+                        scheduled_sampling_start=task.get('scheduled_sampling_start', 0.0),
+                        scheduled_sampling_end=task.get('scheduled_sampling_end', None),
+                        scheduled_sampling_max_epochs=task.get(
+                            'scheduled_sampling_max_epochs', None))
+                elif task['decoder'].lower() == 'masked':
+                    if use_byt5 and task.get('copy_init', False):
+                        raise ValueError(
+                            "copy_init is unsupported with use_byt5: source ids "
+                            "are char-aligned, ByT5 source states are byte-aligned.")
+                    context_dim = 0
+                    if task['context'].lower() == 'sentence':
+                        context_dim = enc_out_dim  # bidirectional encoder
+                    elif task['context'].lower() == 'word':
+                        context_dim = wemb_dim
+                    elif task['context'].lower() == 'both':
+                        context_dim = enc_out_dim + wemb_dim
                     decoder = MaskedCharacterDecoder(
                         label_encoder.tasks[tname], cemb_dim,
                         self.cemb.embedding_dim, context_dim=context_dim,
@@ -149,9 +209,32 @@ class PIEModel(nn.Module):
                         length_weight=task.get('length_weight', 1.0),
                         length_weight_end=task.get('length_weight_end', 0.3),
                         curriculum=task.get('curriculum', True),
+                        curriculum_max_epochs=task.get('curriculum_max_epochs', None),
                         copy_init=task.get('copy_init', False),
                         copy_init_prob=task.get('copy_init_prob', 0.5),
                         length_beam=task.get('length_beam', 1),
+                        dropout=self.dropout)
+                elif task['decoder'].lower() == 'levenshtein':
+                    if use_byt5:
+                        raise ValueError(
+                            "The Levenshtein decoder needs char-aligned source "
+                            "states; it is unsupported with use_byt5 (byte-aligned).")
+                    context_dim = 0
+                    if task['context'].lower() == 'sentence':
+                        context_dim = enc_out_dim
+                    elif task['context'].lower() == 'word':
+                        context_dim = wemb_dim
+                    elif task['context'].lower() == 'both':
+                        context_dim = enc_out_dim + wemb_dim
+                    decoder = LevenshteinDecoder(
+                        label_encoder.tasks[tname], cemb_dim,
+                        self.cemb.embedding_dim, context_dim=context_dim,
+                        num_heads=task.get('mask_decoder_num_heads', 4),
+                        num_layers=task.get('mask_decoder_num_layers', 2),
+                        max_insert_len=task.get('max_insert_len', 3),
+                        action_weight=task.get('action_weight', 1.0),
+                        replace_weight=task.get('replace_weight', 0.7),
+                        insert_weight=task.get('insert_weight', 0.5),
                         dropout=self.dropout)
                 elif task['decoder'].lower() == 'crf':
                     raise NotImplementedError(f"No CRFDecoder for char-level tasks yet")
@@ -167,7 +250,7 @@ class PIEModel(nn.Module):
                 if task['decoder'].lower() == 'linear':
                     decoder = LinearDecoder(
                         label_encoder.tasks[tname],
-                        sent_hidden_size * 2
+                        enc_out_dim
                     )
                 # crf
                 elif task['decoder'].lower() == 'crf':
@@ -233,15 +316,18 @@ class PIEModel(nn.Module):
         wlen = inputs["word_lengths"]
         char = inputs["char_ids"]
         clen = inputs["char_lengths"]
+        raw_words = inputs.get("raw_words")
 
         logits = {}
 
-        # Embedding
-        emb, (wemb, cemb, cemb_outs) = self.embedding(word, wlen, char, clen)
+        # Embedding (src_lengths: per-word char or byte source lengths)
+        emb, (wemb, cemb, cemb_outs, src_lengths) = self.embedding(
+            word, wlen, char, clen, raw_words=raw_words)
 
-        # Encoder
+        # Encoder (optional: bypassed when use_sentence_encoder=False -> the
+        # per-word embedding is used directly as the single "encoder layer")
         emb = F.dropout(emb, p=self.dropout, training=self.training)
-        enc_outs = self.encoder(emb, wlen)
+        enc_outs = self.encoder(emb, wlen) if self.encoder is not None else [emb]
 
         # Decoder
         for task in target_tasks:
@@ -259,10 +345,21 @@ class PIEModel(nn.Module):
                     context = get_context(
                         outs, wemb, wlen, self.tasks[task]['context'])
                     extra = {}
-                    if getattr(decoder, "copy_init", False):
+                    if getattr(decoder, "copy_init", False) or \
+                            getattr(decoder, "use_copy", False):
                         extra["source_ids"] = self._source_ids(task, char)
                     logits[task] = decoder(
-                        target, length, cemb_outs_d, clen, context=context, **extra)
+                        target, length, cemb_outs_d, src_lengths,
+                        context=context, **extra)
+                elif isinstance(decoder, LevenshteinDecoder):
+                    target = inputs["tasks_encoded"][task]
+                    cemb_outs_d = F.dropout(
+                        cemb_outs, p=self.dropout, training=self.training)
+                    context = get_context(
+                        outs, wemb, wlen, self.tasks[task]['context'])
+                    logits[task] = decoder(
+                        self._source_ids(task, char), src_lengths, cemb_outs_d,
+                        context=context, gold_ids=target)
                 else:
                     raise NotImplementedError
             else:  # "token"
@@ -298,6 +395,7 @@ class PIEModel(nn.Module):
         wlen = inputs["word_lengths"]
         char = inputs["char_ids"]
         clen = inputs["char_lengths"]
+        raw_words = inputs.get("raw_words")
 
         # Are there any char-level tasks to decode autoregressively?
         char_tasks = [t for t in target_tasks
@@ -307,17 +405,20 @@ class PIEModel(nn.Module):
         preds, probs = {}, {}
 
         if char_tasks:
-            emb, (wemb, cemb, cemb_outs) = self.embedding(word, wlen, char, clen)
-            enc_outs = self.encoder(emb, wlen)
+            emb, (wemb, cemb, cemb_outs, src_lengths) = self.embedding(
+                word, wlen, char, clen, raw_words=raw_words)
+            enc_outs = self.encoder(emb, wlen) if self.encoder is not None else [emb]
             for task in char_tasks:
                 decoder = self.decoders[task]
                 outs = enc_outs[self.tasks[task]['layer']]
                 context = get_context(outs, wemb, wlen, self.tasks[task]['context'])
                 extra = {}
-                if getattr(decoder, "copy_init", False):
+                if getattr(decoder, "copy_init", False) or \
+                        getattr(decoder, "use_copy", False) or \
+                        isinstance(decoder, LevenshteinDecoder):
                     extra["source_ids"] = self._source_ids(task, char)
                 hyps, prob = decoder.predict_max(
-                    cemb_outs, clen, context=context, **extra)
+                    cemb_outs, src_lengths, context=context, **extra)
                 # stringify() returns the list of char tokens; join into a string
                 hyps = [''.join(hyp) for hyp in hyps]
                 preds[task] = hyps
@@ -370,6 +471,14 @@ class PIEModel(nn.Module):
                         seq = seq.tolist()
                         hyps.append(le.inverse_transform(seq) if decode else seq)
                         prob.append(scores[i].tolist())
+                elif isinstance(decoder, LevenshteinDecoder):
+                    # edit logits -> reconstructed lemma by applying argmax edits
+                    # to the source form (same reconstruction as inference).
+                    source_ids = self._source_ids(task, inputs["char_ids"])
+                    src_lengths = inputs["char_lengths"]
+                    hyps = decoder.reconstruct(
+                        logits, source_ids, src_lengths, decode=decode)
+                    prob = [[] for _ in hyps]
                 else:
                     raise NotImplementedError
             preds[task] = hyps
@@ -397,7 +506,8 @@ class PIEModel(nn.Module):
                 else:
                     raise NotImplementedError
             else:  # char-level: join per-word char ids into strings
-                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder,
+                                        LevenshteinDecoder)):
                     le = self.label_encoder.tasks[task]
                     decoded_preds[task] = [''.join(le.inverse_transform(seq))
                                            for seq in preds]
@@ -673,6 +783,16 @@ class PieThunder(L.LightningModule):
         # the TensorBoard sample table (see _log_char_samples).
         self._char_samples = {t: [] for t in self._char_tasks}
 
+        # Length-head (EOS) accuracy: for masked-decoder char tasks that use the
+        # length head, score its target-length-offset prediction directly off
+        # the tensors the decoder stashes each forward (no extra inference).
+        self._length_tasks = [
+            t for t in self._char_tasks
+            if isinstance(self.model.decoders[t], MaskedCharacterDecoder)
+            and self.model.decoders[t].use_length_head]
+        self._length_correct = {t: 0 for t in self._length_tasks}
+        self._length_total = {t: 0 for t in self._length_tasks}
+
     def _eval_char_tasks(self, batch):
         """Free-running (autoregressive) decode of char tasks and accumulate
         exact word-level lemma matches vs gold (the real lemmatization metric,
@@ -681,6 +801,7 @@ class PieThunder(L.LightningModule):
             return
         inputs = {k: batch[k] for k in
                   ("word_ids", "word_lengths", "char_ids", "char_lengths")}
+        inputs["raw_words"] = batch["raw_words"]  # needed by the ByT5 embedding
         with torch.inference_mode():
             preds = self.model.predict(inputs, self._char_tasks, return_probs=False)
         forms = [w for seq in batch["raw_words"] for w in seq]
@@ -701,6 +822,30 @@ class PieThunder(L.LightningModule):
             self.log(f"{prefix}_{t}_accuracy_all", acc, prog_bar=True)
             self._char_correct[t] = 0
             self._char_total[t] = 0
+
+    def _eval_length_accuracy(self):
+        """Accumulate length-head (EOS) accuracy from the tensors the masked
+        decoder stashed during the most recent teacher-forced forward: whether
+        the argmax target-length-offset class matched the gold offset class.
+        No extra inference -- must be called after ``self.model(batch, ...)``."""
+        for t in self._length_tasks:
+            dec = self.model.decoders[t]
+            logits = dec._last_length_logits
+            if logits is None:
+                continue
+            gold_off = (dec._last_gold_lengths - dec._last_src_lengths).clamp(
+                -dec.max_off, dec.max_off) + dec.max_off
+            pred = logits.argmax(-1)
+            self._length_correct[t] += int((pred == gold_off).sum().item())
+            self._length_total[t] += gold_off.numel()
+
+    def _log_length_accuracy(self, prefix):
+        for t in self._length_tasks:
+            total = self._length_total[t]
+            acc = (self._length_correct[t] / total) if total else 0.0
+            self.log(f"{prefix}_{t}_length_accuracy", acc, prog_bar=True)
+            self._length_correct[t] = 0
+            self._length_total[t] = 0
 
     def _log_char_samples(self, prefix):
         """Log a small table of (form, gold lemma, predicted lemma) to
@@ -730,6 +875,17 @@ class PieThunder(L.LightningModule):
             for subset_name, subset_dict in metric_dict.items():
                 for task_name, task_metric in subset_dict.items():
                     task_metric.reset()
+
+    def configure_callbacks(self):
+        # Split-sorted, bracketed progress-bar labels (display only; logged
+        # metric names are unchanged). Drop any progress bar Lightning already
+        # added by default (Rich or TQDM) so ours is the only one -- Lightning's
+        # configure_callbacks merge only overrides by subclass, which wouldn't
+        # catch the Rich default.
+        from lightning.pytorch.callbacks import ProgressBar
+        self.trainer.callbacks = [
+            c for c in self.trainer.callbacks if not isinstance(c, ProgressBar)]
+        return [PieProgressBar()]
 
     def configure_optimizers(self):
         return_dict = {}
@@ -770,7 +926,8 @@ class PieThunder(L.LightningModule):
             decoder = self.model.decoders[task]
             target = batch["tasks_encoded"][task]
             if self.tasks[task]['level'].lower() == 'char':
-                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder)):
+                if isinstance(decoder, (AttentionalDecoder, MaskedCharacterDecoder,
+                                        LevenshteinDecoder)):
                     tasks_losses[task] = decoder.loss(logits_dict[task], target)
                 else:
                     raise NotImplementedError
@@ -898,10 +1055,13 @@ class PieThunder(L.LightningModule):
         """Advance any MaskedCharacterDecoder's masking/length curriculum
         (full_mask_probability low->high, length_weight high->low) by training
         progress = current_epoch / (max_epochs - 1)."""
-        max_epochs = self.trainer.max_epochs or 1
-        progress = self.current_epoch / max(max_epochs - 1, 1)
         for dec in self.model.decoders.values():
-            if isinstance(dec, MaskedCharacterDecoder):
+            # MaskedCharacterDecoder (mask/length curriculum) and
+            # AdvancedAttentionalDecoder (scheduled-sampling ε ramp) both expose
+            # update_curriculum; the plain AttentionalDecoder does not.
+            if hasattr(dec, "update_curriculum"):
+                max_epochs = dec.curriculum_max_epochs or self.trainer.max_epochs or 1
+                progress = self.current_epoch / max(max_epochs - 1, 1)
                 dec.update_curriculum(progress)
 
     def training_step(self, batch, batch_idx):
@@ -925,6 +1085,9 @@ class PieThunder(L.LightningModule):
 
         # Pass through the model
         logits = self.model(batch, target_tasks, use_lm=True)
+
+        # Length-head (EOS) accuracy off the freshly-stashed length logits
+        self._eval_length_accuracy()
 
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks)
@@ -955,6 +1118,7 @@ class PieThunder(L.LightningModule):
         # Log metrics
         self.log_metrics("val")
         self._log_char_accuracy("val")
+        self._log_length_accuracy("val")
         self._log_char_samples("val")
 
         # Reset metrics
@@ -967,6 +1131,9 @@ class PieThunder(L.LightningModule):
 
         # Pass through the model
         logits = self.model(batch, target_tasks, use_lm=False)
+
+        # Length-head (EOS) accuracy off the freshly-stashed length logits
+        self._eval_length_accuracy()
 
         # Compute loss
         total_loss, tasks_losses = self.compute_loss(batch, logits, target_tasks, skip_lm=True)
@@ -993,6 +1160,7 @@ class PieThunder(L.LightningModule):
         # Log metrics
         self.log_metrics("test")
         self._log_char_accuracy("test")
+        self._log_length_accuracy("test")
         self._log_char_samples("test")
 
         # Reset metrics
@@ -1023,7 +1191,8 @@ class PieThunder(L.LightningModule):
             "word_ids": batch["word_ids"],
             "word_lengths": batch["word_lengths"],
             "char_ids": batch["char_ids"],
-            "char_lengths": batch["char_lengths"]
+            "char_lengths": batch["char_lengths"],
+            "raw_words": batch["raw_words"],  # needed by the ByT5 embedding
         }
         target_tasks = list(batch["tasks_encoded"].keys())  # Names of the tasks to predict
 

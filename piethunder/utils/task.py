@@ -1,12 +1,13 @@
 from dataclasses import dataclass, asdict, fields
-from typing import Literal
+from typing import Literal, Optional
 
 
 @dataclass
 class Task:
     name: str
     level: Literal["token", "char"] = "token"
-    decoder: Literal["linear", "attentional", "crf", "masked"] = "linear"
+    decoder: Literal["linear", "attentional", "advanced_attentional", "crf",
+                     "masked", "levenshtein"] = "linear"
     context: Literal["none", "word", "sentence", "both"] = "sentence"
     layer: int = -1
     target: bool = True
@@ -43,10 +44,23 @@ class Task:
     length_weight: float = 1.0
     length_weight_end: float = 0.3
     curriculum: bool = True
+    curriculum_max_epochs: Optional[int] = None
     # source-copy initialization (Levenshtein-style) + length-beam reranking
     copy_init: bool = False
     copy_init_prob: float = 0.5
     length_beam: int = 1
+    # LevenshteinDecoder hyperparameters (only used when decoder="levenshtein")
+    max_insert_len: int = 3
+    action_weight: float = 1.0
+    replace_weight: float = 0.7
+    insert_weight: float = 0.5
+    # AdvancedAttentionalDecoder (only used when decoder="advanced_attentional")
+    use_copy: bool = True
+    source_init: bool = True
+    scheduled_sampling: float = 0.0
+    scheduled_sampling_start: float = 0.0
+    scheduled_sampling_end: Optional[float] = None
+    scheduled_sampling_max_epochs: Optional[int] = None
     # patience: int = None
     # threshold: float = None
     # evaluation: str = "accuracy"
