@@ -1,10 +1,19 @@
 from typing import List
 
+import torch
 from lightning.pytorch.cli import LightningCLI, LightningArgumentParser, ArgsType
 
 from piethunder.utils.task import Task
 from piethunder.model import PieThunder
 from piethunder.data.dataset.datamodule import PieDataModule
+from piethunder.data.label_encoder import MultiLabelEncoder, LabelEncoder
+
+# torch>=2.6 defaults torch.load to weights_only=True, which refuses to unpickle
+# the label encoder / Task objects stored in the checkpoint hyperparameters
+# (so `validate`/`test`/`predict --ckpt_path` would fail). These are our own
+# trusted classes; allow-list them so checkpoint reload works.
+if hasattr(torch.serialization, "add_safe_globals"):
+    torch.serialization.add_safe_globals([MultiLabelEncoder, LabelEncoder, Task])
 
 
 
