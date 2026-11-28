@@ -47,6 +47,9 @@ def cli_main():
     if len(sys.argv) > 1 and sys.argv[1] == "distill-embeddings":
         from piethunder.pretrain.distill import main
         return main(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("export-model", "push-model"):
+        from piethunder import hub
+        return {"export-model": hub.export_main, "push-model": hub.push_main}[sys.argv[1]](sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] in ("fit-silver", "annotate"):
         from piethunder import silver
         return {"fit-silver": silver.fit_silver, "annotate": silver.annotate}[sys.argv[1]](sys.argv[2:])

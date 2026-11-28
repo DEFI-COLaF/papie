@@ -738,9 +738,9 @@ class MultiLabelEncoder(object):
             'tasks': {le.name: le.jsonify() for le in self.tasks.values()},
             'nsents': self.nsents,
             'noise_strategies': self.noise_strategies,
-            'known_tokens': sorted(self.known_tokens),
-            'ambiguous_tokens': {task: sorted(tokens) for task, tokens in self.ambiguous_tokens.items()},
-            'known_targets': {task: set(labels) for task, labels in self.known_targets.items()}
+            'known_tokens': sorted(self.known_tokens or []),
+            'ambiguous_tokens': {task: sorted(tokens) for task, tokens in (self.ambiguous_tokens or {}).items()},
+            'known_targets': {task: set(labels) for task, labels in (self.known_targets or {}).items()}
         }
 
     def save(self, path):

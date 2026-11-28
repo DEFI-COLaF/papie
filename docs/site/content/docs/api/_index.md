@@ -1,6 +1,6 @@
 ---
 title: "API reference"
-weight: 10
+weight: 11
 ---
 Reference for the Python API, the configuration options and the command line, generated from the source. Pages: [Model]({{< relref "model" >}}) · [Embeddings and encoders]({{< relref "embeddings" >}}) · [Decoders]({{< relref "decoders" >}}) · [Data]({{< relref "data" >}}) · [Candidate features]({{< relref "lexicon" >}}) · [Pretraining and benchmarking]({{< relref "pretrain" >}}) · [Configuration]({{< relref "config" >}}) · [Command line]({{< relref "cli" >}}).
 

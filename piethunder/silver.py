@@ -198,8 +198,10 @@ def format_silver(sents, preds, tasks_columns, header=True):
 
 def annotate(argv=None):
     ap = argparse.ArgumentParser(prog="piethunder annotate", description=__doc__.split("\n\n")[2])
-    ap.add_argument("-c", "--config", action="append", required=True)
-    ap.add_argument("--ckpt", required=True, help="trained model (the annotator / teacher)")
+    ap.add_argument("-c", "--config", action="append", help="config of the annotator (with --ckpt)")
+    ap.add_argument("--ckpt", help="trained Lightning checkpoint (the annotator / teacher)")
+    ap.add_argument("--model", help="alternative to -c/--ckpt: an exported model folder or a Hub repo id")
+    ap.add_argument("--revision", default=None, help="Hub revision (commit sha) for --model")
     ap.add_argument("--input", required=True, help="raw text or a TSV with tokens in column 0")
     ap.add_argument("--output", required=True)
     ap.add_argument("--max-sent-len", type=int, default=35, help="longer sentences are split")
@@ -208,6 +210,20 @@ def annotate(argv=None):
     a = ap.parse_args(argv)
 
     import torch
+    if a.model:                       # exported / Hub model: no config needed
+        from piethunder.hub import from_pretrained
+        tagger = from_pretrained(a.model, revision=a.revision, device=a.device)
+        sents = [s[i:i + a.max_sent_len] for s in read_raw(a.input) for i in range(0, len(s), a.max_sent_len)]
+        rows = tagger.annotate(sents, batch_size=a.batch_size)
+        cols = list(tagger.tasks)
+        with open(a.output, "w", encoding="utf8") as f:
+            f.write("\t".join(["token"] + cols) + "\n")
+            for s in rows:
+                f.write("\n".join("\t".join([d["token"]] + [d[t] for t in cols]) for d in s) + "\n\n")
+        print(f"wrote {sum(map(len, sents))} tokens in {len(sents)} sentences to {a.output}")
+        return
+    if not (a.config and a.ckpt):
+        raise SystemExit("give either --model, or both -c/--config and --ckpt")
     from piethunder.benchmark import _build
 
     cfg = load_config(a.config)

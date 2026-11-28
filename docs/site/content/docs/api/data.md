@@ -397,10 +397,24 @@ readsents(self)
 ```
 
 
+### `split_lengths`
+
+```python
+split_lengths(forms, max_len, split_chars=None, min_ratio=0.25)
+```
+
+<pre class="doc">Chunk lengths for a sentence of <code>forms</code> (one string per token) longer than <code>max_len</code>.
+
+Without <code>split_chars</code> the sentence is cut every <code>max_len</code> tokens. With it, each cut is moved back
+to just after the last token whose *last character* is in <code>split_chars</code> (punctuation, also when glued
+to the word), provided that leaves a chunk of at least <code>min_ratio * max_len</code> tokens; otherwise the cut
+stays at <code>max_len</code>.</pre>
+
+
 ### class `PieDatasetFromTSV` (PieDataset, TSVReader)
 
 ```python
-PieDatasetFromTSV(self, path, tasks_names, label_encoder, sep='\t', tasks_columns: dict=None, header=None, max_sents=None, max_sent_len=None, encoding='utf-8', noise=None)
+PieDatasetFromTSV(self, path, tasks_names, label_encoder, sep='\t', tasks_columns: dict=None, header=None, max_sents=None, max_sent_len=None, encoding='utf-8', noise=None, split_chars=None)
 ```
 
 
@@ -414,7 +428,7 @@ PieDatasetFromTSV(self, path, tasks_names, label_encoder, sep='\t', tasks_column
 sentence_labels(self, task)
 ```
 
-<pre class="doc">Gold labels of <code>task</code> for every sentence, in dataset order (one pass over the file).</pre>
+<pre class="doc">Gold labels of <code>task</code> for every sample, in dataset order (one pass over the file).</pre>
 
 
 #### `PieDatasetFromTSV.create_sent_start_index`
@@ -423,11 +437,10 @@ sentence_labels(self, task)
 create_sent_start_index(self)
 ```
 
-<pre class="doc">Offsets of all sentence starts (sentences are split across multiple lines, 1 per token).
+<pre class="doc">Offsets of all samples (sentences are split across multiple lines, 1 per token).
 
-A sentence longer than <code>max_sent_len</code> tokens is cut into consecutive chunks of at most that
-many tokens, each indexed as its own sample (as PaPie does). <code>self.sent_lengths[i]</code> is the
-number of tokens of sample <code>i</code>.</pre>
+A sentence longer than <code>max_sent_len</code> tokens is cut into chunks (<code>split_lengths</code>), each indexed
+as its own sample; <code>self.sent_lengths[i]</code> is the number of tokens of sample <code>i</code>.</pre>
 
 
 ## `piethunder.data.dataset.dataset_base`

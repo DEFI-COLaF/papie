@@ -15,7 +15,10 @@ dependencies = [
   # ByT5 source encoder (piethunder.layers.embedding.ByT5Embedding)
   "transformers>=4.40.0, <5.0.0",
   # raw-text reader for embedding distillation (piethunder.pretrain)
-  "pyarrow>=15.0.0"
+  "pyarrow>=15.0.0",
+  # model export / Hugging Face Hub (piethunder.hub)
+  "huggingface_hub>=0.23.0",
+  "safetensors>=0.4.0"
 ]
 requires-python = ">=3.10"
 authors = [
