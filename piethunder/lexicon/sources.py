@@ -152,6 +152,50 @@ class CollatinusSource(CandidateSource):
         return out
 
 
+class IkelosSource(CandidateSource):
+    """Ancient Greek candidates from ``ikelos`` (a Python port of the Morpheus analyzer; ``pip install ikelos``).
+
+    ``tag_map`` maps ``"<pos> <stem class>"`` (the stem class, e.g. ``article`` / ``prep`` / ``conj``, only for
+    indeclinable words) onto the model's tagset: a list of ``[regex, tag-or-list-of-tags]``, first match wins; unmatched
+    readings keep ``pos=None``. Lemmas lose Morpheus' trailing homograph digit (``ἐράω1`` -> ``ἐράω``) and input is NFC.
+    """
+
+    def __init__(self, tag_map=None, normalization="NFC", strip_homograph_digits=True):
+        import ikelos  # lazy: optional dependency
+        self._ikelos = ikelos
+        self.tag_map = [(re.compile(r), [t] if isinstance(t, str) else list(t)) for r, t in (tag_map or [])]
+        self.normalization, self.strip = normalization, strip_homograph_digits
+        self._pos = sorted({t for _, ts in self.tag_map for t in ts})
+
+    def pos_tags(self):
+        return self._pos or None
+
+    def _tags(self, pos, stem):
+        text = f"{pos or ''} {stem or ''}".strip()
+        for rx, tags in self.tag_map:
+            if rx.search(text):
+                return tags
+        return [None]
+
+    def candidates(self, form):
+        form = _norm(form, self.normalization)
+        try:
+            analyses = self._ikelos.analyze(form)
+        except Exception:  # an unanalysable form simply has no candidates
+            return []
+        seen, out = set(), []
+        for a in analyses or []:
+            lemma = _norm(a.lemma, self.normalization)
+            if self.strip:
+                lemma = lemma.rstrip("0123456789")
+            stem = getattr(a, "stemtype", "") if a.pos == "indeclinable" else ""
+            for tag in self._tags(a.pos, stem):
+                if (lemma, tag) not in seen:
+                    seen.add((lemma, tag))
+                    out.append(Candidate(lemma, tag))
+        return out
+
+
 class CallableSource(CandidateSource):
     """Wrap any ``module:function`` mapping a form to a list of ``lemma``, ``(lemma, pos)``,
     or ``{"lemma":..,"pos":..}`` readings."""
@@ -203,7 +247,8 @@ class CachedSource(CandidateSource):
                 ensure_ascii=False), encoding="utf8")
 
 
-BUILTIN = {"dictionary": DictionarySource, "collatinus": CollatinusSource, "callable": CallableSource}
+BUILTIN = {"dictionary": DictionarySource, "collatinus": CollatinusSource, "ikelos": IkelosSource,
+           "callable": CallableSource}
 
 
 def build_source(spec) -> CandidateSource:

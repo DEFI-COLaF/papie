@@ -28,6 +28,7 @@ import torch
 FORMAT_VERSION = 1
 WEIGHTS, CONFIG, LABELS, CARD = "model.safetensors", "config.json", "label_encoder.json", "README.md"
 MANIFEST = "pie_thunder.json"
+PACKAGES = {"collatinus": "pycollatinus", "ikelos": "ikelos"}   # pip package each exportable candidate source needs
 # PIEEmbedding re-registers the char/word embeddings under these prefixes (duplicate tensors, not saved);
 # its other children (e.g. the candidate-feature layers) are NOT aliases and are kept.
 ALIAS_PREFIXES = ("model.embedding.cemb_rnn.", "model.embedding.wemb.")
@@ -58,9 +59,9 @@ def public_candidates(cfg):
     cfg = json.loads(json.dumps(cfg))
     for src in cfg.get("sources", []):
         name = src.get("name")
-        if name not in ("collatinus", "callable"):
-            raise ValueError(f"candidate source {name or src.get('class_path')!r} cannot be exported: only 'collatinus' "
-                             "and 'callable' sources are self-contained (dictionaries are local files)")
+        if name not in ("collatinus", "ikelos", "callable"):
+            raise ValueError(f"candidate source {name or src.get('class_path')!r} cannot be exported: only 'collatinus', "
+                             "'ikelos' and 'callable' sources are self-contained (dictionaries are local files)")
         src.pop("package_path", None)
         src.pop("cache_path", None)
     return cfg
@@ -98,7 +99,7 @@ def export_model(ckpt, out_dir, *, license=None, languages=(), description="", m
         "include_lm": bool(hp.get("include_lm", False)),
         "model_config": model_config,
         "candidates": candidates,
-        "requires": [f"pycollatinus" for src in (candidates or {}).get("sources", []) if src.get("name") == "collatinus"],
+        "requires": [PACKAGES[src["name"]] for src in (candidates or {}).get("sources", []) if src.get("name") in PACKAGES],
         "inference": {"max_sent_len": max_sent_len},
         "languages": list(languages),
     }

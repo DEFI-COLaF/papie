@@ -115,3 +115,53 @@ def test_rnn_embedding_with_candidates_and_gradients():
     (emb.sum() + outs.sum()).backward()
     assert feats.proj_emb.weight.grad is not None and feats.proj_outs.weight.grad.abs().sum() > 0
 
+
+
+# ----------------------------------------------------------------------------- Ikelos source (ikelos itself is mocked)
+class _An:
+    def __init__(self, lemma, pos, stemtype=""):
+        self.lemma, self.pos, self.stemtype = lemma, pos, stemtype
+
+
+def _fake_ikelos(table):
+    import types
+    m = types.ModuleType("ikelos")
+
+    def analyze(form):
+        if form == "boom":
+            raise RuntimeError("unanalysable")
+        return table.get(form, [])
+    m.analyze = analyze
+    return m
+
+
+TAGS = [["^noun", ["NOUN", "ADJ"]], ["^verb", ["VERB", "AUX"]], ["^indeclinable article", "DET"],
+        ["^indeclinable prep", "ADP"], ["^indeclinable", ["ADV", "PART"]]]
+
+
+def test_ikelos_source_maps_and_cleans(monkeypatch):
+    import sys
+    table = {"ἐράω": [_An("ἐράω1", "verb"), _An("ἐράω2", "verb")], "τὰ": [_An("ὁ", "indeclinable", "article")],
+             "ἐν": [_An("ἐν", "indeclinable", "prep")], "μέν": [_An("μέν", "indeclinable", "particle")],
+             "λόγος": [_An("λόγος", "noun", "os_ou")]}
+    monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos(table))
+    from piethunder.lexicon import IkelosSource
+    s = IkelosSource(tag_map=TAGS)
+    got = {(c.lemma, c.pos) for c in s.candidates("ἐράω")}
+    assert got == {("ἐράω", "VERB"), ("ἐράω", "AUX")}                       # homograph digits stripped, duplicates merged
+    assert [(c.lemma, c.pos) for c in s.candidates("τὰ")] == [("ὁ", "DET")]
+    assert [(c.lemma, c.pos) for c in s.candidates("ἐν")] == [("ἐν", "ADP")]
+    assert {c.pos for c in s.candidates("μέν")} == {"ADV", "PART"}            # stem class decides for indeclinables
+    assert {c.pos for c in s.candidates("λόγος")} == {"NOUN", "ADJ"}
+    assert s.candidates("unknown") == [] and s.candidates("boom") == []       # no analysis / an exception -> no candidates
+    assert s.pos_tags() == ["ADJ", "ADP", "ADV", "AUX", "DET", "NOUN", "PART", "VERB"]
+
+
+def test_ikelos_source_from_config_and_export_rules(monkeypatch):
+    import sys
+    from piethunder import hub
+    monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos({}))
+    src = build_source({"name": "ikelos", "tag_map": TAGS, "cache_path": None})
+    assert src.pos_tags() and src.candidates("x") == []
+    pub = hub.public_candidates({"sources": [{"name": "ikelos", "tag_map": TAGS, "cache_path": "runs/c.json"}]})
+    assert "cache_path" not in pub["sources"][0] and hub.PACKAGES["ikelos"] == "ikelos"
