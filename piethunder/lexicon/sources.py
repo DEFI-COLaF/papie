@@ -155,9 +155,11 @@ class CollatinusSource(CandidateSource):
 class IkelosSource(CandidateSource):
     """Ancient Greek candidates from ``ikelos`` (a Python port of the Morpheus analyzer; ``pip install ikelos``).
 
-    ``tag_map`` maps ``"<pos> <stem class>"`` (the stem class, e.g. ``article`` / ``prep`` / ``conj``, only for
-    indeclinable words) onto the model's tagset: a list of ``[regex, tag-or-list-of-tags]``, first match wins; unmatched
-    readings keep ``pos=None``. Lemmas lose Morpheus' trailing homograph digit (``ἐράω1`` -> ``ἐράω``) and input is NFC.
+    Each reading's label is ``"<pos> <stem class>"`` (``noun``, ``verb``, ``participle``, or for indeclinable words
+    ``indeclinable article`` / ``indeclinable prep`` / ``indeclinable conj`` ...). **Without ``tag_map`` these native labels
+    are used as they are** (the feature vocabulary is then given by ``pos_vocab`` in the candidates config); a ``tag_map`` (a
+    list of ``[regex, tag-or-list-of-tags]``, first match wins) can map them onto another tagset instead, but a learned
+    projection does not need that. Lemmas lose Morpheus' trailing homograph digit (``ἐράω1`` -> ``ἐράω``); input is NFC.
     """
 
     def __init__(self, tag_map=None, normalization="NFC", strip_homograph_digits=True):
@@ -172,6 +174,8 @@ class IkelosSource(CandidateSource):
 
     def _tags(self, pos, stem):
         text = f"{pos or ''} {stem or ''}".strip()
+        if not self.tag_map:
+            return [text or None]
         for rx, tags in self.tag_map:
             if rx.search(text):
                 return tags

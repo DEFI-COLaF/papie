@@ -139,7 +139,7 @@ TAGS = [["^noun", ["NOUN", "ADJ"]], ["^verb", ["VERB", "AUX"]], ["^indeclinable 
         ["^indeclinable prep", "ADP"], ["^indeclinable", ["ADV", "PART"]]]
 
 
-def test_ikelos_source_maps_and_cleans(monkeypatch):
+def test_ikelos_source_with_an_optional_tag_map(monkeypatch):
     import sys
     table = {"ἐράω": [_An("ἐράω1", "verb"), _An("ἐράω2", "verb")], "τὰ": [_An("ὁ", "indeclinable", "article")],
              "ἐν": [_An("ἐν", "indeclinable", "prep")], "μέν": [_An("μέν", "indeclinable", "particle")],
@@ -165,3 +165,18 @@ def test_ikelos_source_from_config_and_export_rules(monkeypatch):
     assert src.pos_tags() and src.candidates("x") == []
     pub = hub.public_candidates({"sources": [{"name": "ikelos", "tag_map": TAGS, "cache_path": "runs/c.json"}]})
     assert "cache_path" not in pub["sources"][0] and hub.PACKAGES["ikelos"] == "ikelos"
+
+
+def test_ikelos_native_labels_without_a_tag_map(monkeypatch):
+    import sys
+    table = {"τὰ": [_An("ὁ", "indeclinable", "article")], "ἦν": [_An("εἰμί", "verb"), _An("εἰμί", "verb")],
+             "λόγος": [_An("λόγος", "noun", "os_ou")]}
+    monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos(table))
+    from piethunder.lexicon import IkelosSource
+    s = IkelosSource()                                                   # no tag_map: the native labels are the features
+    assert [(c.lemma, c.pos) for c in s.candidates("τὰ")] == [("ὁ", "indeclinable article")]
+    assert [(c.lemma, c.pos) for c in s.candidates("ἦν")] == [("εἰμί", "verb")]
+    assert [(c.lemma, c.pos) for c in s.candidates("λόγος")] == [("λόγος", "noun")]     # stem class only for indeclinables
+    f = CandidateFeatures([s], emb_dim=4, pos_vocab=["noun", "verb", "indeclinable article"])
+    row = f.featurize([["τὰ", "λόγος", "zzz"]])
+    assert row[0, 2] == 1.0 and row[1, 0] == 1.0 and row[2, :3].sum() == 0      # the vocabulary is the label set
