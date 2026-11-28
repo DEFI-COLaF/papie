@@ -105,3 +105,15 @@ venv.bak/
 
 # Local agent guide, kept out of version control
 CLAUDE.md
+# generated / local artefacts (training runs, logs, generated configs, build outputs)
+/logs/
+/runs/
+/results.json
+/Tolosa_Treebank/
+/configs/seq/
+/configs/probe_latin/
+/configs/greek/
+/configs/french/
+/docs/site/public/
+/docs/site/resources/
+/docs/site/.hugo_build.lock
