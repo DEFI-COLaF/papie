@@ -1,4 +1,5 @@
-- {run: "Old French model (OF3C) on Old French", lemma: 0.9344, pos: 0.9452, note: "OF3C NCA test sample, 34k tokens; dev lemma 0.977"}
+- {run: "Old French model (OF3C) on Old French", lemma: 0.9344, pos: 0.9452, note: "NCA test sample, 34.1k tokens; dev lemma 0.977"}
+- {run: "published Old French model, same kind of NCA sample", lemma: 0.9111, pos: 0.9474, note: "from the paper; 35.9k units, model trained on an earlier corpus state; not an identical test set"}
 - {run: "Old French model on Middle French, no adaptation", lemma: 0.8821, pos: 0.9021, note: "Middle French test, 12.0k tokens"}
 - {run: "Middle French from scratch", lemma: 0.8857, pos: 0.9298, note: "Middle French test"}
 - {run: "Middle French fine-tuned from the Old French model", lemma: 0.9236, pos: 0.9445, note: "Middle French test; **+3.8 lemma, +1.5 POS** over scratch"}
