@@ -1,6 +1,13 @@
 # pie-thunder
 
+[![tests](https://github.com/DEFI-COLaF/pie-thunder/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DEFI-COLaF/pie-thunder/actions/workflows/tests.yml)
+[![docs](https://github.com/DEFI-COLaF/pie-thunder/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/DEFI-COLaF/pie-thunder/actions/workflows/docs.yml)
+[![documentation](https://img.shields.io/badge/documentation-online-blue)](https://defi-colaf.github.io/pie-thunder/)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
+
 A PyTorch-Lightning library for **lemmatization and tagging** (POS, morphology) of historical languages, adapted from [Pie / PaPie](https://github.com/emanjavacas/pie). Nothing in it is tied to a language.
+
+**Documentation: <https://defi-colaf.github.io/pie-thunder/>** — architecture, every option, the API reference, benchmarks and how to publish models.
 
 - Several lemma decoders: attentional, copy/pointer, Levenshtein, masked non-autoregressive, small T5.
 - Source encoders: character BiRNN, frozen ByT5, or a tiny byte-level T5 that you can distil.
@@ -13,4 +20,22 @@ python -m piethunder.cli test -c configs/oc_lemma_pos.yaml --ckpt_path path/to/b
 python -m pytest -q
 ```
 
-Documentation (Hugo site, sources in `docs/site/`): `hugo --source docs/site`, or the published pages when GitHub Pages is enabled. It covers the architecture, every option, the API reference and benchmarks.
+The documentation site is built with Hugo from `docs/site/` (`hugo --source docs/site`) and published to GitHub Pages by the `docs` workflow.
+
+## Original work
+
+pie-thunder is adapted from Pie and its fork PaPie. If you use the architecture, please also cite the original article:
+
+> Enrique Manjavacas, Ákos Kádár and Mike Kestemont. 2019. [Improving Lemmatization of Non-Standard Languages with Joint Learning](https://arxiv.org/abs/1903.06939). In *Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT)*, pages 1493–1503, Minneapolis, Minnesota. Association for Computational Linguistics.
+
+```bibtex
+@inproceedings{manjavacas-etal-2019-improving,
+    title     = {Improving Lemmatization of Non-Standard Languages with Joint Learning},
+    author    = {Manjavacas, Enrique and K{\'a}d{\'a}r, {\'A}kos and Kestemont, Mike},
+    booktitle = {Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies},
+    year      = {2019},
+    pages     = {1493--1503},
+    publisher = {Association for Computational Linguistics},
+    url       = {https://arxiv.org/abs/1903.06939},
+}
+```
