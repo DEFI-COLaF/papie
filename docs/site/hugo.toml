@@ -1,0 +1,21 @@
+baseURL = "/"
+locale = "en"
+title = "pie-thunder · lemmatization and tagging for historical languages"
+disableKinds = ["taxonomy", "term", "RSS"]
+enableRobotsTXT = false
+
+[params]
+  description = "A PyTorch-Lightning library for lemmatization and POS/morphological tagging of historical and under-resourced languages."
+  math = true          # KaTeX (loaded from a CDN); set false for fully offline pages
+  repo = ""            # optional: repository URL shown in the footer
+
+[markup.goldmark.renderer]
+  unsafe = true        # allow inline HTML / SVG in pages
+
+[markup.goldmark.extensions.passthrough]
+  enable = true        # leave \[ \] and \( \) math for KaTeX
+  [markup.goldmark.extensions.passthrough.delimiters]
+    block = [['\[', '\]']]
+    inline = [['\(', '\)']]
+
+[menus]

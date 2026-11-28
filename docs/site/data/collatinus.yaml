@@ -1,0 +1,2 @@
+- {run: "Best benchmark architecture (baseline)", lemma: 0.9718, pos: 0.9666, note: "test, best epoch 33"}
+- {run: "+ Collatinus candidate features", lemma: 0.9730, pos: 0.9683, note: "test; +0.12 lemma, +0.17 POS (one run)"}
