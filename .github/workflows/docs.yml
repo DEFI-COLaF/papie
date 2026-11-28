@@ -1,0 +1,68 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/site/**", "piethunder/**", "configs/example_*.yaml", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["docs/site/**", "piethunder/**", "configs/example_*.yaml", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  HUGO_VERSION: "0.170.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the package (the API reference runs the CLI help)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch>=2.4,<2.8" --index-url https://download.pytorch.org/whl/cpu
+          pip install -e .
+      - name: Regenerate diagrams and API reference
+        working-directory: docs/site
+        run: |
+          python tools/make_diagrams.py
+          python tools/make_api.py
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: ${{ env.HUGO_VERSION }}
+          extended: true
+      - id: pages
+        uses: actions/configure-pages@v5
+        continue-on-error: true   # Pages may not be enabled (e.g. on forks / PRs)
+      - name: Build the site
+        working-directory: docs/site
+        run: hugo --minify --baseURL "${{ steps.pages.outputs.base_url || '/' }}/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/site/public
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
