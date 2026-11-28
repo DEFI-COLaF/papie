@@ -44,7 +44,7 @@ jobs:
           hugo-version: ${{ env.HUGO_VERSION }}
           extended: true
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
         continue-on-error: true   # Pages may not be enabled (e.g. on forks / PRs)
       - name: Build the site
         working-directory: docs/site
