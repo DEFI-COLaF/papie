@@ -117,3 +117,12 @@ CLAUDE.md
 /docs/site/public/
 /docs/site/resources/
 /docs/site/.hugo_build.lock
+
+# local-only files, kept on disk but not in the repository (scripts, experiment configs, scratch YAML)
+/scripts/
+/configs/*
+!/configs/oc_lemma_pos.yaml
+/default_config.yaml
+/example_config.yaml
+/example_config_test.yaml
+/tests/test_recipes.py
