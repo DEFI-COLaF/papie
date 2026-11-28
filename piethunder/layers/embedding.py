@@ -1,11 +1,13 @@
 """Largely taken from pie.models.embedding: https://github.com/emanjavacas/pie/blob/0ca4311a57b2439994e5fcdc02f4d008ee268a9c/pie/models/embedding.py"""
 
+import unicodedata
 from collections import OrderedDict
 
 import torch
 from torch import nn
 
 from piethunder.layers import initialization
+from piethunder.layers.soter import SoterEmbedding
 from piethunder.utils import torch_utils
 
 
@@ -267,9 +269,13 @@ class ByT5Embedding(nn.Module):
     _SPACE_ID = 32 + 3  # space byte (0x20) -> id 35
 
     def __init__(self, model_name="google/byt5-small", num_layers=1,
-                 output_dim=400, dropout=0.0):
+                 output_dim=400, dropout=0.0, normalization=None):
         super().__init__()
         from transformers import T5EncoderModel  # lazy: optional dependency
+
+        # Unicode normalisation applied to raw_words before byte encoding (e.g. NFD
+        # for comma-project/normalization-byt5-small, which was trained on NFD).
+        self.normalization = normalization
 
         self.model_name = model_name
         self.num_layers = num_layers
@@ -334,6 +340,8 @@ class ByT5Embedding(nn.Module):
         for s_idx, words in enumerate(raw_words):
             ids = []
             for w_i, w in enumerate(words):
+                if self.normalization:
+                    w = unicodedata.normalize(self.normalization, w)
                 if w_i > 0:
                     ids.append(self._SPACE_ID)
                 start = len(ids)
@@ -342,13 +350,14 @@ class ByT5Embedding(nn.Module):
             ids.append(self._EOS_ID)
             seqs.append(ids)
 
+        # pad on the CPU and upload once (per-row uploads are far slower)
         max_len = max(len(s) for s in seqs)
-        input_ids = torch.full((len(seqs), max_len), self._PAD_ID,
-                               dtype=torch.int64, device=device)
-        attn = torch.zeros((len(seqs), max_len), dtype=torch.int64, device=device)
+        cpu = torch.full((len(seqs), max_len), self._PAD_ID, dtype=torch.int64)
+        lens = torch.tensor([len(s) for s in seqs], dtype=torch.int64)
         for i, s in enumerate(seqs):
-            input_ids[i, :len(s)] = torch.tensor(s, dtype=torch.int64, device=device)
-            attn[i, :len(s)] = 1
+            cpu[i, :len(s)] = torch.tensor(s, dtype=torch.int64)
+        input_ids = cpu.to(device)
+        attn = (torch.arange(max_len) < lens[:, None]).to(device, torch.int64)
         return input_ids, attn, word_index
 
     def forward(self, raw_words, nwords):
@@ -363,22 +372,20 @@ class ByT5Embedding(nn.Module):
                                attention_mask=attn).last_hidden_state
         proj = self.drop(self.norm(self.proj(hidden)))  # (B, max_len, output_dim)
 
-        emb_list, word_states, src_lengths = [], [], []
-        for s_idx, start, end in word_index:
-            span = proj[s_idx, start:end, :]
-            if span.size(0) == 0:  # defensive: empty word form
-                span = proj.new_zeros(1, self.embedding_dim)
-            emb_list.append(span.mean(0))
-            word_states.append(span)
-            src_lengths.append(span.size(0))
-
-        emb_flat = torch.stack(emb_list, 0)  # (total_words, output_dim)
-        max_bl = max(src_lengths)
-        outs = proj.new_zeros(max_bl, len(word_states), self.embedding_dim)
-        for i, st in enumerate(word_states):
-            outs[:st.size(0), i, :] = st
-        src_lengths = torch.tensor(src_lengths, dtype=torch.int64, device=device)
-
+        # vectorised per-word pooling / slicing (no per-word Python loop on the GPU)
+        sent = torch.tensor([w[0] for w in word_index], device=device)
+        start = torch.tensor([w[1] for w in word_index], device=device)
+        end = torch.tensor([w[2] for w in word_index], device=device)
+        n = end - start
+        n_eff = n.clamp(min=1)  # an empty word keeps one (zero) state
+        T = int(n_eff.max().item())
+        ar = torch.arange(T, device=device)[None, :]
+        idx = (start[:, None] + ar).clamp(max=proj.size(1) - 1)
+        keep = (ar < n[:, None]).to(proj.dtype)  # (W, T)
+        gathered = proj[sent[:, None], idx] * keep[:, :, None]  # (W, T, d)
+        emb_flat = gathered.sum(1) / n.clamp(min=1)[:, None].to(proj.dtype)
+        outs = gathered.transpose(0, 1).contiguous()  # (T, W, d)
+        src_lengths = n_eff.to(torch.int64)
         emb = torch_utils.pad_flat_batch(emb_flat, nwords, maxlen=int(nwords.max().item()))
         return emb, outs, src_lengths
 
@@ -386,11 +393,13 @@ class ByT5Embedding(nn.Module):
 class PIEEmbedding(nn.Module):
     """Embedding module consisting of an optional word embedding layer and a
     mandatory char-level module (``RNNEmbedding`` or ``ByT5Embedding``)."""
-    def __init__(self, wemb_embedding, cemb_rnn_embedding):
+    def __init__(self, wemb_embedding, cemb_rnn_embedding, candidates=None):
         # TODO Docstring + typing
         super().__init__()
         self.wemb = wemb_embedding
         self.cemb_rnn = cemb_rnn_embedding
+        # optional CandidateFeatures (piethunder.lexicon): external lemma/POS candidates
+        self.candidates = candidates
 
         self.embedding_dim = 0
         if self.wemb is not None:
@@ -406,7 +415,7 @@ class PIEEmbedding(nn.Module):
 
         # cemb_outs: (seq_len x batch x emb_dim); src_lengths: per-word source
         # (char or byte) lengths for the lemma decoder's attention masking.
-        if isinstance(self.cemb_rnn, ByT5Embedding):
+        if isinstance(self.cemb_rnn, (ByT5Embedding, SoterEmbedding)):
             cemb, cemb_outs, src_lengths = self.cemb_rnn(raw_words, wlen)
         else:
             cemb, cemb_outs = self.cemb_rnn(char, clen, wlen)
@@ -417,6 +426,11 @@ class PIEEmbedding(nn.Module):
         else:
             # Concatenate
             emb = torch.cat([wemb, cemb], dim=-1)
+
+        if self.candidates is not None:
+            if raw_words is None:
+                raise ValueError("candidate features need raw_words in the batch")
+            emb, cemb_outs = self.candidates(emb, cemb_outs, src_lengths, raw_words, wlen)
 
         return emb, (wemb, cemb, cemb_outs, src_lengths)
 
