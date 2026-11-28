@@ -1,6 +1,6 @@
 # pie-thunder
 
-A PyTorch-Lightning library for **lemmatization and tagging** (POS, morphology) of historical languages, ported from [Pie / PaPie](https://github.com/emanjavacas/pie). Nothing in it is tied to a language.
+A PyTorch-Lightning library for **lemmatization and tagging** (POS, morphology) of historical languages, adapted from [Pie / PaPie](https://github.com/emanjavacas/pie). Nothing in it is tied to a language.
 
 - Several lemma decoders: attentional, copy/pointer, Levenshtein, masked non-autoregressive, small T5.
 - Source encoders: character BiRNN, frozen ByT5, or a tiny byte-level T5 that you can distil.
