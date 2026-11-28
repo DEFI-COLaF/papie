@@ -1,3 +1,0 @@
-- {run: "Best benchmark architecture, retrained (copy, byte, Ranger 1e-3)", lemma: 0.9718, pos: 0.9666, note: "**test**, best epoch (33), early-stopped"}
-- {run: "T5: frozen joint-l8 encoder + pretrained T5 decoder + linear POS head", lemma: 0.9464, pos: 0.8027, note: "**test**, checkpoint of epoch 33"}
-- {run: "lasla-plus (pie, its own training data)", lemma: 0.9720, pos: 0.9611, note: "**test**, same file, scored by `bench_cpu.py`"}
