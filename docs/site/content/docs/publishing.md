@@ -41,6 +41,31 @@ python -m piethunder.cli annotate --model <org>/<name> --revision <sha> --input 
 ```
 Only the four model files are downloaded, and they are cached by the Hub client.
 
+## Several models in one repository (variants)
+A repository can hold several models, each in its own sub-folder, with a small `pie_thunder.json` manifest at the root and a repository card listing them:
+```bash
+python -m piethunder.cli export-model --ckpt base.ckpt  --out latin --variant base --default --language la
+python -m piethunder.cli export-model --ckpt extra.ckpt --out latin --variant collatinus --language la
+python -m piethunder.cli push-model latin <org>/pie-thunder-latin
+```
+```
+latin/
+  pie_thunder.json      variants, default, requirements, results
+  README.md             card with a table of the variants
+  base/        config.json  label_encoder.json  model.safetensors  README.md
+  collatinus/  config.json  label_encoder.json  model.safetensors  README.md
+```
+```python
+from piethunder.hub import from_pretrained, available_variants
+
+available_variants("<org>/pie-thunder-latin")                          # ['base', 'collatinus']
+tagger = from_pretrained("<org>/pie-thunder-latin", variant="collatinus", revision="<sha>")
+```
+Without `variant` the default is loaded; an unknown name lists the available ones. Only the chosen sub-folder is downloaded, and `annotate --model … --variant …` does the same from the command line. A repository without a manifest is a single model, as before.
+
+## Candidate features
+A model trained with Collatinus candidate features can be exported: the published config keeps the source description (the tag mapping) but removes local paths, and the card lists the extra dependency (`pip install pycollatinus`). Loading imports it, and says what to install if it is missing. Dictionary sources are local files and are refused. The candidate layers' weights are part of the weights file.
+
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.
 - **Push private first**, check the card, then make the repository public.
@@ -49,7 +74,7 @@ Only the four model files are downloaded, and they are cached by the Hub client.
 - The `format_version` in `config.json` lets newer versions of the library refuse, with a clear message, a folder they cannot read.
 
 ## Checked
-Exporting the best Latin checkpoint and loading the folder gave **identical lemma and POS predictions on 6 713 test tokens** (0 differences), in the unit tests an exported tiny model round-trips, the Hub client is mocked (private by default, only model files downloaded), and mismatched weights and newer formats are rejected. Nothing has been uploaded to the Hub from this work.
+Exporting the best Latin checkpoint and loading the folder gave **identical lemma and POS predictions on 6 713 test tokens** (0 differences), in the unit tests an exported tiny model round-trips, the Hub client is mocked (private by default, only model files downloaded), and mismatched weights and newer formats are rejected. The two-variant layout above was verified with the Latin models (base and Collatinus): both reproduce their checkpoints exactly. Nothing has been uploaded to the Hub from this work yet.
 
 ## Not supported yet
-Models that use a frozen external encoder (`byt5`, `soter`: the encoder weights are not in the checkpoint) and models with candidate features (their sources are local files) cannot be exported; the command stops with an explanation.
+Models that use a frozen external encoder (`byt5`, `soter`: the encoder weights are not in the checkpoint) and candidate sources that are local files (dictionaries) cannot be exported; the command stops with an explanation.

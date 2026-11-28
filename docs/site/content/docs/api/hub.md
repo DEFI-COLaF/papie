@@ -26,6 +26,16 @@ A published model is a folder of plain files, with no pickles (so loading one do
 Models with a frozen external encoder (<code>byt5</code> or <code>soter</code>) are not supported yet: their encoder weights are not part
 of the checkpoint.</pre>
 
+### `public_candidates`
+
+```python
+public_candidates(cfg)
+```
+
+<pre class="doc">Candidate-feature config safe to publish: only self-contained sources (Collatinus, importable callables) are
+allowed, and local paths (<code>package_path</code>, <code>cache_path</code>) are removed.</pre>
+
+
 ### `export_model`
 
 ```python
@@ -42,6 +52,33 @@ render_card(config, mle, n_params, *, license, description, metrics, dataset_not
 ```
 
 <pre class="doc">Model card. Only states what is known: the license is whatever the publisher passes (none is assumed).</pre>
+
+
+### `update_manifest`
+
+```python
+update_manifest(root, variant, *, description='', requires=(), metrics=None, make_default=False, languages=(), dataset_note='')
+```
+
+<pre class="doc">Register <code>variant</code> (a sub-folder of <code>root</code> written by <code>export_model</code>) in <code>root/pie_thunder.json</code> and
+refresh the repository card. A repository with a manifest holds several models that <code>from_pretrained</code> can pick
+between with <code>variant=</code>; the first registered one is the default unless another is marked.</pre>
+
+
+### `render_repo_card`
+
+```python
+render_repo_card(name, manifest, license=None)
+```
+
+
+### `available_variants`
+
+```python
+available_variants(repo_or_path, revision=None, token=None)
+```
+
+<pre class="doc">Names of the variants of a local folder or Hub repo (<code>[]</code> for a single-model repository).</pre>
 
 
 ### class `Annotator`
@@ -84,10 +121,14 @@ load_model(path, device='cpu') -> Annotator
 ### `from_pretrained`
 
 ```python
-from_pretrained(repo_or_path, revision: Optional[str]=None, cache_dir=None, token=None, device='cpu') -> Annotator
+from_pretrained(repo_or_path, variant: Optional[str]=None, revision: Optional[str]=None, cache_dir=None, token=None, device='cpu') -> Annotator
 ```
 
-<pre class="doc">Load a model from a local folder or a Hugging Face repo id. Pin <code>revision</code> (a commit sha) for reproducibility.</pre>
+<pre class="doc">Load a model from a local folder or a Hugging Face repo id.
+
+A repository may hold several <code>variants</code> (see <code>available_variants</code>); <code>variant</code> picks one, the default is used
+otherwise. Pin <code>revision</code> (a commit sha) for reproducibility. Only the model files of the chosen variant are
+downloaded.</pre>
 
 
 ### `push_to_hub`

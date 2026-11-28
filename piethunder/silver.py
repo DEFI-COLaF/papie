@@ -202,6 +202,7 @@ def annotate(argv=None):
     ap.add_argument("--ckpt", help="trained Lightning checkpoint (the annotator / teacher)")
     ap.add_argument("--model", help="alternative to -c/--ckpt: an exported model folder or a Hub repo id")
     ap.add_argument("--revision", default=None, help="Hub revision (commit sha) for --model")
+    ap.add_argument("--variant", default=None, help="variant of a multi-variant repository (default: its default)")
     ap.add_argument("--input", required=True, help="raw text or a TSV with tokens in column 0")
     ap.add_argument("--output", required=True)
     ap.add_argument("--max-sent-len", type=int, default=35, help="longer sentences are split")
@@ -212,7 +213,7 @@ def annotate(argv=None):
     import torch
     if a.model:                       # exported / Hub model: no config needed
         from piethunder.hub import from_pretrained
-        tagger = from_pretrained(a.model, revision=a.revision, device=a.device)
+        tagger = from_pretrained(a.model, variant=a.variant, revision=a.revision, device=a.device)
         sents = [s[i:i + a.max_sent_len] for s in read_raw(a.input) for i in range(0, len(s), a.max_sent_len)]
         rows = tagger.annotate(sents, batch_size=a.batch_size)
         cols = list(tagger.tasks)
