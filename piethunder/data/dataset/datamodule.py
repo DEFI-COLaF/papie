@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import List
+from typing import List, Optional
 
 import lightning as L
 from torch.utils.data import DataLoader
@@ -23,9 +23,17 @@ class PieDataModule(L.LightningDataModule):
             multilabelencoder: dict,
             dataset_params: dict,
             reader_params: dict,
-            dataloader_hparams: dict
+            dataloader_hparams: dict,
+            sampling: Optional[dict] = None,
+            noise: Optional[dict] = None
     ):
+        """``sampling``: up-sample sentences with rare labels in the training set (see
+        ``piethunder.data.sampling``). ``noise``: input-noise strategies for the training set only
+        (see ``piethunder.data.noise``). Both are top-level ``data`` keys so a small yaml can be layered
+        on any config with ``-c``."""
         super().__init__()
+        self.sampling = sampling
+        self.noise = noise
         self.path_train = path_train
         self.path_val = path_val
         self.path_test = path_test
@@ -99,7 +107,8 @@ class PieDataModule(L.LightningDataModule):
                 self.path_train,
                 self.tasks_names,
                 label_encoder=self.multilabelencoder,
-                **self.get_subset_opts(self.dataset_params, "train"),
+                **{**self.get_subset_opts(self.dataset_params, "train"),
+                   **({"noise": self.noise} if self.noise else {})},
                 **self.get_subset_opts(self.reader_params, "train")
             )
 
@@ -126,11 +135,32 @@ class PieDataModule(L.LightningDataModule):
                 **self.get_subset_opts(self.reader_params, "test")
             )
 
+    def _train_sampler(self):
+        from torch.utils.data import WeightedRandomSampler
+        from piethunder.data import sampling as S
+        cfg = dict(self.sampling)
+        task = cfg.pop("task", "lemma")
+        epoch_size = cfg.pop("epoch_size", None)
+        labels = self.dataset_train.sentence_labels(task)
+        weights = S.sentence_weights(labels, **{k: v for k, v in cfg.items()
+                                                if k in ("method", "alpha", "reference_count", "rare_threshold", "boost",
+                                                         "aggregate", "max_weight")})
+        info = S.describe(labels, weights, cfg.get("rare_threshold", 5))
+        logger.info("Rare-label sampling on '%s': %d of %d labels rare; rare-token share per epoch %.2f%% "
+                    "(uniform: %.2f%%); weights in [%.2f, %.2f]", task, info["rare_labels"], info["labels"],
+                    100 * info["rare_token_share_weighted"], 100 * info["rare_token_share_uniform"],
+                    info["min_weight"], info["max_weight"])
+        return WeightedRandomSampler(weights, num_samples=epoch_size or len(weights), replacement=True)
+
     def train_dataloader(self):
+        opts = dict(self.get_subset_opts(self.dataloader_hparams, "train"))
+        if self.sampling:
+            opts.pop("shuffle", None)  # the sampler draws the order
+            opts["sampler"] = self._train_sampler()
         return DataLoader(
             self.dataset_train,
             collate_fn=DataCollatorForPIE(self.multilabelencoder),
-            **self.get_subset_opts(self.dataloader_hparams, "train")
+            **opts
         )
 
     def val_dataloader(self):
