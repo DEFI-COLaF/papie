@@ -71,9 +71,9 @@ A model trained with Collatinus candidate features can be exported: the publishe
 | Repository | Variants | Visibility | License |
 |---|---|---|---|
 | [`biblissima-textes/pie-thunder-latin`](https://huggingface.co/biblissima-textes/pie-thunder-latin) | `base` (default), `collatinus` (needs `pycollatinus`) | public | CC-BY 4.0 |
-| [`biblissima-textes/pie-thunder-french`](https://huggingface.co/biblissima-textes/pie-thunder-french) | `old` (Old French, OF3C) | private for now | not set yet |
+| [`biblissima-textes/pie-thunder-french`](https://huggingface.co/biblissima-textes/pie-thunder-french) | `old` (Old French, OF3C; default), `middle` (Middle French, fine-tuned from `old`) | public | CC-BY 4.0 |
 
-Both Latin variants and the Old French model were pulled back from the Hub and compared with their checkpoints: no differing prediction on 6 713 and 7 593 test tokens. Anonymous pulls of the public Latin repository work without a token.
+Each published variant was pulled back from the Hub and compared with its checkpoint: no differing prediction on 6 713 test tokens (Latin), 7 593 (Old French) and 5 858 (Middle French). Anonymous pulls of the public repositories work without a token. A push never changes an existing repository's visibility unless `--public` or `--private` is given; new repositories start private.
 
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.

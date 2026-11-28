@@ -58,7 +58,8 @@ options:
 ### `piethunder.cli push-model`
 
 ```text
-usage: piethunder push-model [-h] [--public] [--message MESSAGE] [--create-pr]
+usage: piethunder push-model [-h] [--public | --private] [--message MESSAGE]
+                             [--create-pr]
                              folder repo_id
 
 Upload an exported folder to the Hugging Face Hub.
@@ -69,7 +70,8 @@ positional arguments:
 
 options:
   -h, --help         show this help message and exit
-  --public           create the repo public (default: private)
+  --public           make the repository public
+  --private          make the repository private
   --message MESSAGE
   --create-pr        open a pull request instead of pushing to main
 ```

@@ -134,10 +134,11 @@ downloaded.</pre>
 ### `push_to_hub`
 
 ```python
-push_to_hub(folder, repo_id, *, private=True, token=None, commit_message='Add pie-thunder model', revision=None, create_pr=False)
+push_to_hub(folder, repo_id, *, private=None, token=None, commit_message='Add pie-thunder model', revision=None, create_pr=False)
 ```
 
-<pre class="doc">Upload an exported folder. Repositories are created **private** unless <code>private=False</code>.</pre>
+<pre class="doc">Upload an exported folder. A new repository is created **private**; an existing one keeps its visibility unless
+<code>private</code> is given explicitly (<code>True</code> or <code>False</code>), so a routine push can never change it by accident.</pre>
 
 
 ### `export_main`
