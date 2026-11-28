@@ -1,0 +1,56 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install (CPU-only torch, then the package)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch>=2.4,<2.8" --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev]"
+      - name: CLI entry points import
+        run: |
+          python -m piethunder.cli --help > /dev/null
+          python -m piethunder.cli cpu-benchmark --help > /dev/null
+          python -m piethunder.cli fit-silver --help > /dev/null
+          python -m piethunder.cli annotate --help > /dev/null
+      - name: Tests
+        run: python -m pytest -q
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
