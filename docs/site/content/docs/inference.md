@@ -19,8 +19,20 @@ Profiling the copy-decoder model, **66 %** of CPU time is the autoregressive lem
 
 {{< diagram "profile" >}}
 
-## Several processes instead of many threads
-These models are small, so extra threads inside one process help little (see the 1-thread and 8-thread columns above). Splitting the sentences over several **single-thread processes**, each with its own copy of the model, uses the cores much better:
+## Several processes or several threads
+Both use the cores of a CPU. Measured on 100,000 tokens of Latin (INT8, AMD Ryzen 7 5800X: 8 cores, 16 threads):
+
+| Setup | tokens/s |
+|---|---|
+| 1 process, 1 thread | 1 176 |
+| 1 process, 4 threads | 3 039 |
+| 1 process, 8 threads | 4 079 |
+| 1 process, 16 threads | 3 130 |
+| 4 single-thread processes | 3 041 (3 413 without start-up) |
+| 8 single-thread processes | 4 171 (5 012 without start-up) |
+| 16 single-thread processes | 4 071 (5 508 without start-up) |
+
+On this machine the wall-clock throughput is the same, about 4 100 tokens/s, for 8 threads and for 8 or 16 processes. The processes pay about 4 to 6 seconds to start and load the model, so they win only on long inputs (about 20 % faster once started) and when one process with many threads stops scaling (16 threads are slower than 8 here). Use `workers` for large corpora:
 
 ```python
 tagger = from_pretrained("<org>/<name>").quantize()
@@ -36,7 +48,7 @@ Sentences are sorted by length and handed out in shards, so every process gets b
 - **Scripts:** the worker processes are started fresh and import your script, so call `annotate(..., workers=N)` under `if __name__ == "__main__":`, as with any Python multiprocessing code.
 
 ## Finished words leave the decoder batch
-The greedy lemma decoder stops feeding a word to the network as soon as it has produced its end-of-word symbol, and trims the source states to the longest word still running. Most lemmas are short, so later steps handle a few words instead of the whole batch. The output is identical to decoding the whole batch to the end (the tests compare the two).
+The greedy lemma decoder stops feeding a word to the network as soon as it has produced its end-of-word symbol, and trims the source states to the longest word still running. Most lemmas are short, so later steps handle a few words instead of the whole batch: **1.6x faster in fp32 and 1.6x in INT8** on one thread (512 to 826 and 807 to 1 262 tokens/s on Latin). In fp32 the output is identical to decoding the whole batch to the end (the tests compare the two); in INT8 1 token of 20 000 changed, with the same accuracy (97.17 % lemma), because dynamic quantization scales each batch.
 
 ## ONNX
 Exporting the character and sentence BiRNN blocks to ONNX works and is numerically identical (max difference 1e-7), but **ONNX Runtime was not faster** than PyTorch's own CPU kernels for them (LSTM 28 vs 30 ms, GRU 30 vs 15 ms on a 600-word batch; ORT's INT8 LSTM no better). The remaining 66 % is a data-dependent decoding loop that does not export without a rewrite. ONNX is therefore **not recommended** for these models; INT8 quantization is.
