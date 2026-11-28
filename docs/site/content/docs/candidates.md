@@ -22,7 +22,7 @@ Both linear layers start at **zero**, so at step 0 the network is exactly the ba
 **What it cannot do (yet).** Candidates are encoded as *features*, not as strings the decoder can emit. The copy mechanism still points at the word's own characters, so a candidate lemma cannot be copied in; the hashed lemma bag is only a fuzzy hint of which lemmas are plausible. Stronger designs — candidate strings as an extra copy source, or appended to the T5 prompt — are not implemented.
 
 ```bash
-python -m piethunder.cli fit -c configs/seq/best_rnn_copy_byte.yaml -c configs/candidates_collatinus.yaml
+python -m piethunder.cli fit -c config.yaml -c candidates.yaml     # candidates.yaml: the `model.candidates` block below
 python -m piethunder.lexicon.precompute -c … -c … --split dev    # caches + oracle
 ```
 
@@ -39,7 +39,37 @@ Oracle on the dev set (how often the gold is among the candidates, before any mo
 | Gold **lemma** among candidates | 88.7 % |
 | Gold **POS** among candidates | 93.0 % |
 
-The model already reaches 97 % lemma and 97 % POS without help, so Collatinus covers *less* than the model predicts; any gain has to come from the forms the model gets wrong (unknown or ambiguous). The LASLA tags are derived from Collatinus' coarse codes by hand (`configs/candidates_collatinus.yaml`); lemma conventions agree (`u`/`v`, capitalised proper nouns). pycollatinus predates Python 3.10, so the source applies a small `collections` compatibility shim when it imports it.
+The model already reaches 97 % lemma and 97 % POS without help, so Collatinus covers *less* than the model predicts; any gain has to come from the forms the model gets wrong (unknown or ambiguous). The LASLA tags are derived from Collatinus' coarse codes by hand (the mapping is given below); lemma conventions agree (`u`/`v`, capitalised proper nouns). pycollatinus predates Python 3.10, so the source applies a small `collections` compatibility shim when it imports it.
+
+### Collatinus tag mapping for the LASLA tagset
+```yaml
+model:
+  candidates:
+    inject: [emb, outs]
+    pos_task: pos
+    lemma_hash_dim: 64
+    dropout: 0.2
+    sources:
+      - name: collatinus
+        tag_map:             # first match wins; matched text is "<pos> <morph>[ UPPER]"
+          - ["^n\\s.*UPPER", NOMpro]
+          - ["^n\\b", NOMcom]
+          - ["^a\\s.*UPPER", ADJqua]
+          - ["^am\\b", [ADJcar, ADJord, ADJdis, ADJmul]]
+          - ["^a\\b", ADJqua]
+          - ["^v\\b", VER]
+          - ["^ap\\b", [PROdem, PROind, PROpos, PROrel, PROint, ADJqua]]
+          - ["^p\\b", [PROdem, PROrel, PROind, PROper, PROpos, PROint, PROref, PROpos.ref]]
+          - ["^d\\b", [ADV, ADVneg, ADVrel, ADVint]]
+          - ["^cd\\b", CONcoo]
+          - ["^cr\\b", [CONsub, CONcoo]]
+          - ["^c\\b", [CONsub, CONcoo]]
+          - ["^rd\\b", [PRE, CONsub, ADV]]
+          - ["^r\\b", PRE]
+          - ["^(i|e|id)\\b", [INJ, ADV]]
+          - ["^m\\b", [ADJcar, ADJord]]
+```
+The Collatinus codes are `n` noun, `a` adjective, `v` verb, `p` pronoun, `ap` determiner, `d` adverb, `c` subordinating and `cd` coordinating conjunction, `r` preposition, `rd` preposition/adverb/conjunction, `i` interjection, `am` numeral adjective, `m` letter or numeral.
 
 Trained on the LASLA data with the best benchmark architecture, the candidate features gave a small gain on the test set:
 
