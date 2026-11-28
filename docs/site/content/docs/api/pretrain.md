@@ -13,7 +13,7 @@ Embedding distillation, silver-data pretraining and the CPU benchmark.
 Both models see the same NFD byte sequence of each word; the loss is applied on the
 aligned per-byte states of every word&#x27;s target form. Run with::
 
-    python -m piethunder.cli distill-embeddings -c configs/distill_soter.yaml [--key value ...]
+    python -m piethunder.cli distill-embeddings -c distill.yaml [--set key=value ...]
 
 The student checkpoint (<code>student.pt</code> = encoder <code>state_dict</code>; <code>student.json</code> =
 its settings) loads into <code>SoterEmbedding(soter_init=&#x27;checkpoint&#x27;, checkpoint=...)</code>.</pre>

@@ -20,7 +20,22 @@ A small T5 decoder is trained alongside to **refill masked words** from their co
 
 Layer 8, 20 000 steps: cosine **0.857**, exact refill **0.10**. The decoder is then used to initialise lemma fine-tuning.
 
+`distill.yaml` (every key has a default; `--set key=value` overrides one):
+```yaml
+teacher_model_name: comma-project/normalization-byt5-small
+teacher_layers: [8]          # hidden-state indices; 12 is the last layer of byt5-small
+normalization: NFD           # must equal the teacher's
+loss: cosine                 # or mse
+batch_size: 8
+max_steps: 20000
+out_dir: models/distill
+corpora:                     # weighted plain-text sources; files drawn uniformly, last 2 % held out
+  - {glob: ["texts/*.txt"], exclude: ["draft-"], weight: 0.7}
+  - {glob: ["texts/large.txt"], weight: 0.3}
+decoder_infill: false        # true: joint hole filling (section 2)
+```
+
 ```bash
-python -m piethunder.cli distill-embeddings -c configs/distill_soter_latin.yaml \
+python -m piethunder.cli distill-embeddings -c distill.yaml \
   --set "teacher_layers=[8]" max_steps=20000 out_dir=models/distill_joint_l8 decoder_infill=true
 ```

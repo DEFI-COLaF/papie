@@ -144,7 +144,7 @@ vocabulary must match; fresh optimizer and scheduler). Used by <code>fit-silver<
 
 <code>candidates</code> (top level on purpose, so a small yaml can be layered on any config
 with <code>-c</code>): external lemma/POS candidate features, see <code>piethunder.lexicon</code> and
-<code>configs/example_candidates.yaml</code>. <code>None</code> = off.</pre>
+the &quot;Candidate features&quot; page of the documentation. <code>None</code> = off.</pre>
 
 
 #### `PieThunder.configure_callbacks`

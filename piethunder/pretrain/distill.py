@@ -3,7 +3,7 @@
 Both models see the same NFD byte sequence of each word; the loss is applied on the
 aligned per-byte states of every word's target form. Run with::
 
-    python -m piethunder.cli distill-embeddings -c configs/distill_soter.yaml [--key value ...]
+    python -m piethunder.cli distill-embeddings -c distill.yaml [--set key=value ...]
 
 The student checkpoint (``student.pt`` = encoder ``state_dict``; ``student.json`` =
 its settings) loads into ``SoterEmbedding(soter_init='checkpoint', checkpoint=...)``.

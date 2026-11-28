@@ -787,7 +787,7 @@ class PieThunder(L.LightningModule):
 
         ``candidates`` (top level on purpose, so a small yaml can be layered on any config
         with ``-c``): external lemma/POS candidate features, see ``piethunder.lexicon`` and
-        ``configs/example_candidates.yaml``. ``None`` = off."""
+        the "Candidate features" page of the documentation. ``None`` = off."""
         super().__init__()
         self.multilabelencoder = multilabelencoder
         self.tasks = tasks_dict

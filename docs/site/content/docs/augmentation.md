@@ -5,7 +5,7 @@ weight: 7
 Two opt-in training-data options, both set under `data:` so a small YAML can be layered on any config:
 
 ```bash
-python -m piethunder.cli fit -c config.yaml -c configs/example_noise_sampling.yaml
+python -m piethunder.cli fit -c config.yaml -c noise_sampling.yaml    # a YAML holding the `data:` keys below
 ```
 
 ## Input noise
