@@ -27,7 +27,8 @@ usage: piethunder export-model [-h] --ckpt CKPT --out OUT [--license LICENSE]
                                [--dataset-note DATASET_NOTE]
                                [--metrics METRICS]
                                [--max-sent-len MAX_SENT_LEN] [--keep-stats]
-                               [--base-model BASE_MODEL]
+                               [--base-model BASE_MODEL] [--variant VARIANT]
+                               [--default]
 
 Export a checkpoint as a publishable folder.
 
@@ -47,6 +48,11 @@ options:
   --keep-stats          keep known/ambiguous-token statistics (large)
   --base-model BASE_MODEL
                         repo id of the model this one was fine-tuned from
+  --variant VARIANT     write into <out>/<variant> and register it in
+                        <out>/pie_thunder.json (several variants in one
+                        repository; pick one with
+                        from_pretrained(variant=...))
+  --default             make this variant the default one
 ```
 
 ### `piethunder.cli push-model`
@@ -97,8 +103,8 @@ options:
 
 ```text
 usage: piethunder annotate [-h] [-c CONFIG] [--ckpt CKPT] [--model MODEL]
-                           [--revision REVISION] --input INPUT --output OUTPUT
-                           [--max-sent-len MAX_SENT_LEN]
+                           [--revision REVISION] [--variant VARIANT] --input
+                           INPUT --output OUTPUT [--max-sent-len MAX_SENT_LEN]
                            [--batch-size BATCH_SIZE] [--device DEVICE]
 
 python -m piethunder.cli fit-silver -c config.yaml --silver silver.tsv
@@ -112,6 +118,8 @@ options:
   --model MODEL         alternative to -c/--ckpt: an exported model folder or
                         a Hub repo id
   --revision REVISION   Hub revision (commit sha) for --model
+  --variant VARIANT     variant of a multi-variant repository (default: its
+                        default)
   --input INPUT         raw text or a TSV with tokens in column 0
   --output OUTPUT
   --max-sent-len MAX_SENT_LEN

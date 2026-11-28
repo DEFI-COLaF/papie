@@ -27,7 +27,10 @@ import torch
 
 FORMAT_VERSION = 1
 WEIGHTS, CONFIG, LABELS, CARD = "model.safetensors", "config.json", "label_encoder.json", "README.md"
-ALIAS_PREFIX = "model.embedding."   # PIEEmbedding re-registers cemb/wemb under this prefix (duplicate tensors)
+MANIFEST = "pie_thunder.json"
+# PIEEmbedding re-registers the char/word embeddings under these prefixes (duplicate tensors, not saved);
+# its other children (e.g. the candidate-feature layers) are NOT aliases and are kept.
+ALIAS_PREFIXES = ("model.embedding.cemb_rnn.", "model.embedding.wemb.")
 
 
 def _library_version():
@@ -47,6 +50,22 @@ def _slim_label_encoder(mle):
     return d
 
 
+def public_candidates(cfg):
+    """Candidate-feature config safe to publish: only self-contained sources (Collatinus, importable callables) are
+    allowed, and local paths (``package_path``, ``cache_path``) are removed."""
+    if not cfg:
+        return None
+    cfg = json.loads(json.dumps(cfg))
+    for src in cfg.get("sources", []):
+        name = src.get("name")
+        if name not in ("collatinus", "callable"):
+            raise ValueError(f"candidate source {name or src.get('class_path')!r} cannot be exported: only 'collatinus' "
+                             "and 'callable' sources are self-contained (dictionaries are local files)")
+        src.pop("package_path", None)
+        src.pop("cache_path", None)
+    return cfg
+
+
 def export_model(ckpt, out_dir, *, license=None, languages=(), description="", metrics=None, dataset_note="",
                  max_sent_len=None, keep_stats=False, name=None, base_model=None):
     """Write the publishable folder for a trained Lightning checkpoint (or a ``PieThunder`` instance)."""
@@ -61,14 +80,13 @@ def export_model(ckpt, out_dir, *, license=None, languages=(), description="", m
     model_config = dict(hp["model_config"])
     if model_config.get("use_byt5") or model_config.get("source_encoder") in ("byt5", "soter"):
         raise ValueError("Models with a frozen external encoder (byt5 / soter) cannot be exported yet.")
-    if hp.get("candidates"):
-        raise ValueError("Models using candidate features cannot be exported yet (their sources are local files).")
+    candidates = public_candidates(hp.get("candidates"))
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     mle = hp["multilabelencoder"]
     tasks = {n: dataclasses.asdict(t) for n, t in hp["tasks_dict"].items()}
-    weights = {k: v.detach().cpu().contiguous() for k, v in state.items() if not k.startswith(ALIAS_PREFIX)}
+    weights = {k: v.detach().cpu().contiguous() for k, v in state.items() if not k.startswith(ALIAS_PREFIXES)}
     save_file(weights, str(out / WEIGHTS), metadata={"format": "pt", "library": "pie-thunder"})
     labels = mle.jsonify() if keep_stats else _slim_label_encoder(mle)
     (out / LABELS).write_text(json.dumps(labels, ensure_ascii=False, default=list), encoding="utf8")
@@ -79,6 +97,8 @@ def export_model(ckpt, out_dir, *, license=None, languages=(), description="", m
         "tasks": tasks,
         "include_lm": bool(hp.get("include_lm", False)),
         "model_config": model_config,
+        "candidates": candidates,
+        "requires": [f"pycollatinus" for src in (candidates or {}).get("sources", []) if src.get("name") == "collatinus"],
         "inference": {"max_sent_len": max_sent_len},
         "languages": list(languages),
     }
@@ -111,6 +131,8 @@ def render_card(config, mle, n_params, *, license, description, metrics, dataset
             tags = [s for s in mle.tasks[n].inverse_table if isinstance(s, str) and not s.startswith("<")]
             lines += ["", f"**`{n}` tagset ({len(tags)}):** " + ", ".join(f"`{x}`" for x in tags[:80]) + (" …" if len(tags) > 80 else "")]
     mc = config["model_config"]
+    if config.get("requires"):
+        lines += ["", f"**Requires:** `pip install {' '.join(sorted(set(config['requires'])))}` (candidate features are computed at inference time).", ""]
     lines += ["", "## Model", "",
               f"{n_params / 1e6:.1f} M parameters; character encoder `{mc.get('cemb_dim')}` × {mc.get('cemb_layers')} layers"
               f" ({mc.get('rnn_cell', 'GRU')}), sentence encoder {mc.get('sent_hidden_size')} × {mc.get('sent_layers')}."]
@@ -128,6 +150,75 @@ def render_card(config, mle, n_params, *, license, description, metrics, dataset
     return "\n".join(front + lines)
 
 
+# --------------------------------------------------------------------------------------------- variants
+def update_manifest(root, variant, *, description="", requires=(), metrics=None, make_default=False, languages=(), dataset_note=""):
+    """Register ``variant`` (a sub-folder of ``root`` written by ``export_model``) in ``root/pie_thunder.json`` and
+    refresh the repository card. A repository with a manifest holds several models that ``from_pretrained`` can pick
+    between with ``variant=``; the first registered one is the default unless another is marked."""
+    root = Path(root)
+    path = root / MANIFEST
+    m = json.loads(path.read_text(encoding="utf8")) if path.exists() else {"format_version": FORMAT_VERSION, "variants": {}}
+    m["variants"][variant] = {"path": variant, "description": description, "requires": sorted(set(requires)),
+                              "metrics": metrics or {}, "dataset_note": dataset_note}
+    m["languages"] = sorted(set(m.get("languages", [])) | set(languages))
+    if make_default or "default" not in m:
+        m["default"] = variant
+    path.write_text(json.dumps(m, indent=1, ensure_ascii=False), encoding="utf8")
+    (root / CARD).write_text(render_repo_card(root.name, m), encoding="utf8")
+    return m
+
+
+def render_repo_card(name, manifest, license=None):
+    lines = ["---", "library_name: pie-thunder", "pipeline_tag: token-classification"]
+    if license:
+        lines.append(f"license: {license}")
+    if manifest.get("languages"):
+        lines += ["language:"] + [f"- {l}" for l in manifest["languages"]]
+    lines += ["tags:", "- lemmatization", "- pos-tagging", "- pie-thunder", "---", "", f"# {name}", "",
+              "Several variants of one model are stored in this repository, each in its own folder. Choose one when loading:", "",
+              "| Variant | Description | Requires | Results |", "|---|---|---|---|"]
+    for v, info in manifest["variants"].items():
+        res = "; ".join(f"{k.split(':')[0]} {k.split(':')[-1]} {x:.4f}" for k, x in info.get("metrics", {}).items())
+        star = " *(default)*" if v == manifest.get("default") else ""
+        lines.append(f"| `{v}`{star} | {info.get('description', '')} | {', '.join(info.get('requires') or []) or '-'} | {res or '-'} |")
+    notes = list(dict.fromkeys(v.get("dataset_note") for v in manifest["variants"].values() if v.get("dataset_note")))
+    if notes:
+        lines += ["", "## Training data", ""] + notes
+    first = next(iter(manifest["variants"]))
+    lines += ["", "## Usage", "", "```python", "from piethunder.hub import from_pretrained, available_variants", "",
+              f"available_variants(\"<repo id>\")                      # {', '.join(manifest['variants'])}",
+              f"tagger = from_pretrained(\"<repo id>\", variant=\"{first}\", revision=\"<commit sha>\")",
+              "tagger.annotate([[\"word\", \"word\"]])", "```", "",
+              "Without `variant`, the default one is loaded. Each folder has its own model card (`README.md`).", ""]
+    return "\n".join(lines)
+
+
+def _read_manifest(folder):
+    f = Path(folder) / MANIFEST
+    return json.loads(f.read_text(encoding="utf8")) if f.exists() else None
+
+
+def _pick(manifest, variant, where):
+    names = list(manifest["variants"])
+    variant = variant or manifest.get("default") or names[0]
+    if variant not in manifest["variants"]:
+        raise ValueError(f"{where} has no variant {variant!r}; available: {names}")
+    return manifest["variants"][variant]["path"], variant
+
+
+def available_variants(repo_or_path, revision=None, token=None):
+    """Names of the variants of a local folder or Hub repo (``[]`` for a single-model repository)."""
+    if Path(repo_or_path).is_dir():
+        m = _read_manifest(repo_or_path)
+    else:
+        from huggingface_hub import hf_hub_download
+        try:
+            m = json.loads(Path(hf_hub_download(str(repo_or_path), MANIFEST, revision=revision, token=token)).read_text(encoding="utf8"))
+        except Exception:
+            m = None
+    return list(m["variants"]) if m else []
+
+
 # --------------------------------------------------------------------------------------------- load
 class Annotator:
     """A loaded model that tags tokenised sentences."""
@@ -137,6 +228,7 @@ class Annotator:
         self.mle = model.multilabelencoder
         self.max_sent_len = max_sent_len
         self.device = device
+        self.variant = None
         self.tasks = [t for t in model.tasks if t != "lm"]
 
     def quantize(self):
@@ -201,25 +293,57 @@ def load_model(path, device="cpu") -> Annotator:
         raise ValueError(f"{p} uses format version {config['format_version']}; upgrade pie-thunder to read it.")
     mle = MultiLabelEncoder.from_json(str(p / LABELS))
     tasks = {n: Task(**t) for n, t in config["tasks"].items()}
-    model = PieThunder(multilabelencoder=mle, tasks_dict=tasks, include_lm=config["include_lm"],
-                       model_config=config["model_config"], task_scheduler_config={}, optimizer_config={},
-                       lr_scheduler_config={})
+    try:
+        model = PieThunder(multilabelencoder=mle, tasks_dict=tasks, include_lm=config["include_lm"],
+                           model_config=config["model_config"], task_scheduler_config={}, optimizer_config={},
+                           lr_scheduler_config={}, candidates=config.get("candidates"))
+    except ImportError as e:
+        need = " ".join(sorted(set(config.get("requires") or []))) or "the missing package"
+        raise ImportError(f"{p} needs an extra dependency: pip install {need} ({e})") from e
     state = load_file(str(p / WEIGHTS))
     missing, unexpected = model.load_state_dict(state, strict=False)
-    real_missing = [k for k in missing if not k.startswith(ALIAS_PREFIX)]
+    real_missing = [k for k in missing if not k.startswith(ALIAS_PREFIXES)]
     if real_missing or unexpected:
         raise ValueError(f"weights do not match the architecture: missing {real_missing[:5]}, unexpected {list(unexpected)[:5]}")
     return Annotator(model, max_sent_len=config.get("inference", {}).get("max_sent_len"), device=device)
 
 
-def from_pretrained(repo_or_path, revision: Optional[str] = None, cache_dir=None, token=None, device="cpu") -> Annotator:
-    """Load a model from a local folder or a Hugging Face repo id. Pin ``revision`` (a commit sha) for reproducibility."""
+def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optional[str] = None, cache_dir=None,
+                    token=None, device="cpu") -> Annotator:
+    """Load a model from a local folder or a Hugging Face repo id.
+
+    A repository may hold several ``variants`` (see ``available_variants``); ``variant`` picks one, the default is used
+    otherwise. Pin ``revision`` (a commit sha) for reproducibility. Only the model files of the chosen variant are
+    downloaded."""
+    files = [CONFIG, LABELS, WEIGHTS, CARD]
     if Path(repo_or_path).is_dir():
-        return load_model(repo_or_path, device)
-    from huggingface_hub import snapshot_download
-    folder = snapshot_download(repo_id=str(repo_or_path), revision=revision, cache_dir=cache_dir, token=token,
-                               allow_patterns=[CONFIG, LABELS, WEIGHTS, CARD])
-    return load_model(folder, device)
+        root = Path(repo_or_path)
+        m = _read_manifest(root)
+        if m is None:
+            if variant:
+                raise ValueError(f"{root} is a single-model folder; it has no variant {variant!r}")
+            return load_model(root, device)
+        sub, name = _pick(m, variant, str(root))
+        tagger = load_model(root / sub, device)
+        tagger.variant = name
+        return tagger
+    from huggingface_hub import hf_hub_download, snapshot_download
+    repo = str(repo_or_path)
+    try:
+        m = json.loads(Path(hf_hub_download(repo, MANIFEST, revision=revision, cache_dir=cache_dir, token=token)).read_text(encoding="utf8"))
+    except Exception:
+        m = None
+    if m is None:
+        if variant:
+            raise ValueError(f"{repo} is a single-model repository; it has no variant {variant!r}")
+        return load_model(snapshot_download(repo_id=repo, revision=revision, cache_dir=cache_dir, token=token,
+                                            allow_patterns=files), device)
+    sub, name = _pick(m, variant, repo)
+    folder = snapshot_download(repo_id=repo, revision=revision, cache_dir=cache_dir, token=token,
+                               allow_patterns=[f"{sub}/{f}" for f in files] + [MANIFEST])
+    tagger = load_model(Path(folder) / sub, device)
+    tagger.variant = name
+    return tagger
 
 
 # --------------------------------------------------------------------------------------------- push
@@ -228,7 +352,9 @@ def push_to_hub(folder, repo_id, *, private=True, token=None, commit_message="Ad
     """Upload an exported folder. Repositories are created **private** unless ``private=False``."""
     from huggingface_hub import HfApi
     folder = Path(folder)
-    missing = [f for f in (CONFIG, LABELS, WEIGHTS) if not (folder / f).exists()]
+    m = _read_manifest(folder)
+    targets = [folder / v["path"] for v in m["variants"].values()] if m else [folder]
+    missing = [str((t / f).relative_to(folder)) for t in targets for f in (CONFIG, LABELS, WEIGHTS) if not (t / f).exists()]
     if missing:
         raise FileNotFoundError(f"{folder} is not an exported model (missing {missing}); run export-model first")
     api = HfApi(token=token)
@@ -251,11 +377,19 @@ def export_main(argv=None):
     ap.add_argument("--max-sent-len", type=int, default=None, help="cut longer sentences when annotating")
     ap.add_argument("--keep-stats", action="store_true", help="keep known/ambiguous-token statistics (large)")
     ap.add_argument("--base-model", default=None, help="repo id of the model this one was fine-tuned from")
+    ap.add_argument("--variant", default=None, help="write into <out>/<variant> and register it in <out>/pie_thunder.json "
+                    "(several variants in one repository; pick one with from_pretrained(variant=...))")
+    ap.add_argument("--default", action="store_true", help="make this variant the default one")
     a = ap.parse_args(argv)
     metrics = json.loads(Path(a.metrics).read_text()) if a.metrics else None
-    out = export_model(a.ckpt, a.out, license=a.license, languages=a.language, description=a.description,
+    target = Path(a.out) / a.variant if a.variant else a.out
+    out = export_model(a.ckpt, target, license=a.license, languages=a.language, description=a.description,
                        metrics=metrics, dataset_note=a.dataset_note, max_sent_len=a.max_sent_len,
-                       keep_stats=a.keep_stats, base_model=a.base_model)
+                       keep_stats=a.keep_stats, base_model=a.base_model, name=a.variant and f"{Path(a.out).name} / {a.variant}")
+    if a.variant:
+        cfg = json.loads((out / CONFIG).read_text(encoding="utf8"))
+        update_manifest(a.out, a.variant, description=a.description, requires=cfg.get("requires", []), metrics=metrics,
+                        make_default=a.default, languages=a.language, dataset_note=a.dataset_note)
     print(f"exported to {out}: " + ", ".join(f"{f.name} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.iterdir())))
 
 

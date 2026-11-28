@@ -110,3 +110,112 @@ def test_from_pretrained_downloads_only_model_files(tmp_path):
     assert kw["repo_id"] == "org/name" and kw["revision"] == "abc123"
     assert set(kw["allow_patterns"]) == {"config.json", "label_encoder.json", "model.safetensors", "README.md"}
     assert tagger.annotate([["cano", "arma"]])[0][0]["token"] == "cano"
+
+
+# ----------------------------------------------------------------------------------- candidates and variants
+def fake_cands(form):
+    return [("arma", "NOM"), ("armo", "VER")] if form == "arma" else []
+
+
+def tiny_model_with_candidates():
+    model = tiny_model()
+    tasks = list(model.tasks.values())
+    cand = {"inject": ["emb", "outs"], "pos_task": "pos", "lemma_hash_dim": 4,
+            "sources": [{"name": "callable", "function": "tests.test_hub:fake_cands", "cache_path": "/local/cache.json"}]}
+    torch.manual_seed(1)
+    m = PieThunder(multilabelencoder=model.multilabelencoder, tasks_dict=model.tasks, include_lm=False,
+                   model_config=dict(wemb_dim=0, cemb_dim=8, cemb_layers=1, sent_layers=1, sent_hidden_size=8,
+                                     rnn_cell="GRU", dropout=0.0),
+                   task_scheduler_config={}, optimizer_config={}, lr_scheduler_config={}, candidates=cand)
+    for p in m.model.embedding.candidates.parameters():   # make the candidate path matter
+        torch.nn.init.normal_(p, std=1.0)
+    return m
+
+
+def test_candidate_weights_survive_export_and_paths_are_removed(tmp_path):
+    model = tiny_model_with_candidates()
+    out = hub.export_model(model, tmp_path / "m")
+    from safetensors import safe_open
+    with safe_open(str(out / "model.safetensors"), "pt") as f:
+        keys = list(f.keys())
+    assert any(k.startswith("model.embedding.candidates.") for k in keys)          # not mistaken for an alias
+    assert not any(k.startswith("model.embedding.cemb_rnn.") for k in keys)
+    cfg = json.loads((out / "config.json").read_text())
+    assert "cache_path" not in cfg["candidates"]["sources"][0]
+    sents = [["arma", "cano"], ["cano", "arma", "viri"]]
+    assert hub.load_model(out).annotate(sents) == hub.Annotator(model).annotate(sents)
+
+
+def test_local_paths_are_stripped_from_collatinus_sources():
+    pub = hub.public_candidates({"sources": [{"name": "collatinus", "package_path": "/home/x/collatinus-python",
+                                              "cache_path": "runs/c.json", "tag_map": [["^n", "NOMcom"]]}]})
+    assert pub["sources"] == [{"name": "collatinus", "tag_map": [["^n", "NOMcom"]]}]
+
+
+def test_dictionary_candidate_sources_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="cannot be exported"):
+        hub.public_candidates({"sources": [{"name": "dictionary", "path": "x.tsv"}]})
+
+
+def test_missing_dependency_message(tmp_path):
+    out = hub.export_model(tiny_model_with_candidates(), tmp_path / "m")
+    cfg = json.loads((out / "config.json").read_text())
+    cfg["candidates"]["sources"] = [{"name": "collatinus"}]
+    cfg["requires"] = ["pycollatinus"]
+    (out / "config.json").write_text(json.dumps(cfg))
+    with mock.patch.dict("sys.modules", {"pycollatinus": None}):
+        with pytest.raises(ImportError, match="pip install pycollatinus"):
+            hub.load_model(out)
+
+
+def make_repo(tmp_path):
+    root = tmp_path / "repo"
+    base, cand = tiny_model(), tiny_model_with_candidates()
+    hub.export_model(base, root / "base")
+    hub.update_manifest(root, "base", description="no candidates", metrics={"test:lemma_accuracy": 0.97})
+    hub.export_model(cand, root / "with-candidates")
+    hub.update_manifest(root, "with-candidates", description="with candidates", requires=["x"])
+    return root, base, cand
+
+
+def test_variants_default_and_choice(tmp_path):
+    root, base, cand = make_repo(tmp_path)
+    assert hub.available_variants(root) == ["base", "with-candidates"]
+    sents = [["arma", "cano"]]
+    assert hub.from_pretrained(root).variant == "base"                               # first registered = default
+    assert hub.from_pretrained(root).annotate(sents) == hub.Annotator(base).annotate(sents)
+    chosen = hub.from_pretrained(root, variant="with-candidates")
+    assert chosen.variant == "with-candidates" and chosen.annotate(sents) == hub.Annotator(cand).annotate(sents)
+    card = (root / "README.md").read_text()
+    assert "`base` *(default)*" in card and "with-candidates" in card and "0.9700" in card
+    hub.update_manifest(root, "with-candidates", description="x", make_default=True)
+    assert hub.from_pretrained(root).variant == "with-candidates"
+
+
+def test_unknown_variant_and_single_model_folders(tmp_path):
+    root, *_ = make_repo(tmp_path)
+    with pytest.raises(ValueError, match="available"):
+        hub.from_pretrained(root, variant="nope")
+    single = hub.export_model(tiny_model(), tmp_path / "single")
+    assert hub.available_variants(single) == [] and hub.from_pretrained(single).variant is None
+    with pytest.raises(ValueError, match="single-model"):
+        hub.from_pretrained(single, variant="base")
+
+
+def test_hub_variant_downloads_only_that_variant(tmp_path):
+    root, *_ = make_repo(tmp_path)
+    manifest = root / "pie_thunder.json"
+    with mock.patch("huggingface_hub.hf_hub_download", return_value=str(manifest)), \
+            mock.patch("huggingface_hub.snapshot_download", return_value=str(root)) as dl:
+        tagger = hub.from_pretrained("org/name", variant="with-candidates", revision="abc")
+    assert tagger.variant == "with-candidates"
+    patterns = dl.call_args.kwargs["allow_patterns"]
+    assert "with-candidates/model.safetensors" in patterns and not any(p.startswith("base/") for p in patterns)
+    assert dl.call_args.kwargs["revision"] == "abc"
+
+
+def test_push_checks_every_variant(tmp_path):
+    root, *_ = make_repo(tmp_path)
+    (root / "base" / "model.safetensors").unlink()
+    with pytest.raises(FileNotFoundError, match="base/model.safetensors"):
+        hub.push_to_hub(root, "org/name")
