@@ -28,7 +28,9 @@ PAGES = [  # (file, title, weight, intro, [modules])
       "piethunder/data/noise.py", "piethunder/data/sampling.py"]),
     ("lexicon", "Candidate features", 5, "Sources of candidate (lemma, POS) readings and their feature encoding.",
      ["piethunder/lexicon/sources.py", "piethunder/lexicon/features.py", "piethunder/lexicon/precompute.py"]),
-    ("pretrain", "Pretraining and benchmarking", 6, "Embedding distillation, silver-data pretraining and the CPU benchmark.",
+    ("hub", "Sharing models", 6, "Export a model as a pickle-free folder, push it to the Hugging Face Hub, load it back.",
+     ["piethunder/hub.py"]),
+    ("pretrain", "Pretraining and benchmarking", 7, "Embedding distillation, silver-data pretraining and the CPU benchmark.",
      ["piethunder/pretrain/distill.py", "piethunder/pretrain/teacher.py", "piethunder/pretrain/data.py",
       "piethunder/silver.py", "piethunder/benchmark.py"]),
 ]
@@ -155,7 +157,7 @@ def main():
     for name, title, weight, intro, mods in PAGES:
         write(name, title, weight, f"{intro}\n\n{note}" + "\n".join(render_module(m) for m in mods))
     task_t, model_t, data_t, top_t = options_tables()
-    write("config", "Configuration options", 7,
+    write("config", "Configuration options", 8,
           "Every option of the YAML config that is not a Lightning/trainer setting.\n\n" + note +
           "## `tasks:` entries (`Task`)\n\n" + task_t +
           "\n\n## `data:` (`PieDataModule`)\n\n" + data_t +
@@ -166,11 +168,13 @@ def main():
           "\n\n## `model.model_config` (`PIEModel` constructor)\n\n" + model_t +
           "\n")
     cli = "\n\n".join(f"### `{' '.join(c[2:]) if c[:2] == ['piethunder.cli'] else ' '.join(c)}`\n\n```text\n{cli_help(c)}\n```"
-                      for c in (["piethunder.cli", "fit-silver"], ["piethunder.cli", "annotate"], ["piethunder.cli", "cpu-benchmark"], ["piethunder.lexicon.precompute"]))
-    write("cli", "Command line", 8,
+                      for c in (["piethunder.cli", "export-model"], ["piethunder.cli", "push-model"], ["piethunder.cli", "fit-silver"], ["piethunder.cli", "annotate"], ["piethunder.cli", "cpu-benchmark"], ["piethunder.lexicon.precompute"]))
+    write("cli", "Command line", 9,
           "All commands run as `python -m piethunder.cli <command>` (or `piethunder <command>` once installed).\n\n" + note +
           "| Command | What it does |\n|---|---|\n| `fit`, `validate`, `test`, `predict` | the Lightning CLI; configured by YAML, several `-c` files merge |\n"
           "| `distill-embeddings` | distil the small T5 encoder (`-c config --set key=value …`) |\n"
+          "| `export-model` | export a checkpoint as a publishable folder (safetensors, no pickles) |\n"
+          "| `push-model` | upload an exported folder to the Hugging Face Hub (private by default) |\n"
           "| `fit-silver` | pretrain on silver data for a set number of epochs, then fine-tune on gold |\n"
           "| `annotate` | label raw text with a trained model to create silver data |\n"
           "| `cpu-benchmark` | CPU speed and accuracy, fp32 vs INT8 |\n\n"

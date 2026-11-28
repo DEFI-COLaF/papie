@@ -311,9 +311,22 @@ def finetune():
     d.save("finetune")
 
 
+def hub():
+    d = D(1090, 190)
+    d.box("ck", 10, 50, "trained checkpoint", sub="Lightning .ckpt, 144 MB", w=190, h=52)
+    d.box("fo", 310, 50, "export folder", sub="4 plain files, no pickles", cls="acc", w=200, h=52)
+    d.box("hub", 620, 50, "Hugging Face repo", sub="private by default", cls="acc", w=190, h=52)
+    d.box("an", 920, 50, "Annotator", sub="annotate(sentences)", w=160, h=52)
+    d.arrow("ck", "fo", "r", "l", label="export-model")
+    d.arrow("fo", "hub", "r", "l", label="push-model")
+    d.arrow("hub", "an", "r", "l", label="from_pretrained")
+    d.text(545, 150, "Pin a revision (commit sha) when pulling.")
+    d.save("hub")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for f in (pipeline, embedding, sentence_encoder, attentional, masked, levenshtein, linear, soter, distill, joint,
-              t5decoder, candidates, profile, silver, noise, sampling, candidates_wiring, finetune):
+              t5decoder, candidates, profile, silver, noise, sampling, candidates_wiring, finetune, hub):
         f()
     print("wrote", len(list(OUT.glob("*.svg"))), "diagrams")

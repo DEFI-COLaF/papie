@@ -1,6 +1,6 @@
 ---
 title: "Benchmarks"
-weight: 9
+weight: 10
 ---
 Results are reported per language; Latin is the first. A 128-trial cross-architecture search on Latin, dev lemma accuracy:
 

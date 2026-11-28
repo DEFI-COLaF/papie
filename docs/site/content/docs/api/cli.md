@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-weight: 8
+weight: 9
 ---
 All commands run as `python -m piethunder.cli <command>` (or `piethunder <command>` once installed).
 
@@ -10,11 +10,63 @@ All commands run as `python -m piethunder.cli <command>` (or `piethunder <comman
 |---|---|
 | `fit`, `validate`, `test`, `predict` | the Lightning CLI; configured by YAML, several `-c` files merge |
 | `distill-embeddings` | distil the small T5 encoder (`-c config --set key=value …`) |
+| `export-model` | export a checkpoint as a publishable folder (safetensors, no pickles) |
+| `push-model` | upload an exported folder to the Hugging Face Hub (private by default) |
 | `fit-silver` | pretrain on silver data for a set number of epochs, then fine-tune on gold |
 | `annotate` | label raw text with a trained model to create silver data |
 | `cpu-benchmark` | CPU speed and accuracy, fp32 vs INT8 |
 
 `python -m piethunder.lexicon.precompute` is a separate module.
+
+### `piethunder.cli export-model`
+
+```text
+usage: piethunder export-model [-h] --ckpt CKPT --out OUT [--license LICENSE]
+                               [--language LANGUAGE]
+                               [--description DESCRIPTION]
+                               [--dataset-note DATASET_NOTE]
+                               [--metrics METRICS]
+                               [--max-sent-len MAX_SENT_LEN] [--keep-stats]
+                               [--base-model BASE_MODEL]
+
+Export a checkpoint as a publishable folder.
+
+options:
+  -h, --help            show this help message and exit
+  --ckpt CKPT
+  --out OUT
+  --license LICENSE     license id for the card (e.g. cc-by-4.0); none is
+                        assumed
+  --language LANGUAGE   ISO 639 code; repeatable
+  --description DESCRIPTION
+  --dataset-note DATASET_NOTE
+                        free text on the training data for the card
+  --metrics METRICS     JSON file {name: value} to list in the card
+  --max-sent-len MAX_SENT_LEN
+                        cut longer sentences when annotating
+  --keep-stats          keep known/ambiguous-token statistics (large)
+  --base-model BASE_MODEL
+                        repo id of the model this one was fine-tuned from
+```
+
+### `piethunder.cli push-model`
+
+```text
+usage: piethunder push-model [-h] [--public] [--message MESSAGE] [--create-pr]
+                             folder repo_id
+
+Upload an exported folder to the Hugging Face Hub.
+
+positional arguments:
+  folder
+  repo_id            e.g. my-org/pie-thunder-grc-lemma-pos
+
+options:
+  -h, --help         show this help message and exit
+  --public           create the repo public (default: private)
+  --message MESSAGE
+  --create-pr        open a pull request instead of pushing to main
+```
 
 ### `piethunder.cli fit-silver`
 
@@ -44,8 +96,9 @@ options:
 ### `piethunder.cli annotate`
 
 ```text
-usage: piethunder annotate [-h] -c CONFIG --ckpt CKPT --input INPUT --output
-                           OUTPUT [--max-sent-len MAX_SENT_LEN]
+usage: piethunder annotate [-h] [-c CONFIG] [--ckpt CKPT] [--model MODEL]
+                           [--revision REVISION] --input INPUT --output OUTPUT
+                           [--max-sent-len MAX_SENT_LEN]
                            [--batch-size BATCH_SIZE] [--device DEVICE]
 
 python -m piethunder.cli fit-silver -c config.yaml --silver silver.tsv
@@ -54,7 +107,11 @@ python -m piethunder.cli fit-silver -c config.yaml --silver silver.tsv
 options:
   -h, --help            show this help message and exit
   -c CONFIG, --config CONFIG
-  --ckpt CKPT           trained model (the annotator / teacher)
+                        config of the annotator (with --ckpt)
+  --ckpt CKPT           trained Lightning checkpoint (the annotator / teacher)
+  --model MODEL         alternative to -c/--ckpt: an exported model folder or
+                        a Hub repo id
+  --revision REVISION   Hub revision (commit sha) for --model
   --input INPUT         raw text or a TSV with tokens in column 0
   --output OUTPUT
   --max-sent-len MAX_SENT_LEN

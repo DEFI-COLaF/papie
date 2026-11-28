@@ -1,6 +1,6 @@
 ---
 title: "Pretraining and benchmarking"
-weight: 6
+weight: 7
 ---
 Embedding distillation, silver-data pretraining and the CPU benchmark.
 

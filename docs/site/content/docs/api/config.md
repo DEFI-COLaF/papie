@@ -1,6 +1,6 @@
 ---
 title: "Configuration options"
-weight: 7
+weight: 8
 ---
 Every option of the YAML config that is not a Lightning/trainer setting.
 
