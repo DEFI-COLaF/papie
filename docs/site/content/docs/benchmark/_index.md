@@ -27,6 +27,6 @@ A 128-trial cross-architecture search on Latin, dev lemma accuracy (our models o
 
 Character versus byte input and Ranger versus Adam make no difference; the ceiling is ≈0.97. The winner — copy decoder, byte input, Ranger lr 1e-3, 2×200 character encoder, one 384-unit sentence BiRNN — is the *best architecture* below.
 
-- [LASLA comparison]({{< relref "lasla" >}}) · [CPU speed]({{< relref "cpu" >}}) · [Old and Middle French]({{< relref "french" >}})
+- [LASLA comparison]({{< relref "lasla" >}}) · [CPU speed]({{< relref "cpu" >}}) · [Old and Middle French]({{< relref "french" >}}) · [Ancient and Byzantine Greek]({{< relref "greek" >}})
 
-Greek and Occitan will be added; the Greek page will include the rule-based Ikelos analyzer as a lexical baseline.
+Occitan will be added.

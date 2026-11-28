@@ -72,8 +72,9 @@ A model trained with Collatinus candidate features can be exported: the publishe
 |---|---|---|---|
 | [`biblissima-textes/pie-thunder-latin`](https://huggingface.co/biblissima-textes/pie-thunder-latin) | `base` (default), `collatinus` (needs `pycollatinus`) | public | CC-BY 4.0 |
 | [`biblissima-textes/pie-thunder-french`](https://huggingface.co/biblissima-textes/pie-thunder-french) | `old` (Old French, OF3C; default), `middle` (Middle French, fine-tuned from `old`) | public | CC-BY 4.0 |
+| [`biblissima-textes/pie-thunder-greek`](https://huggingface.co/biblissima-textes/pie-thunder-greek) | `gold` (default; fine-tuned on the LSJ-resolved set), `full` (all tokens) | public | CC-BY 4.0 |
 
-Each published variant was pulled back from the Hub and compared with its checkpoint: no differing prediction on 6 713 test tokens (Latin), 7 593 (Old French) and 5 858 (Middle French). Anonymous pulls of the public repositories work without a token. A push never changes an existing repository's visibility unless `--public` or `--private` is given; new repositories start private.
+Each published variant was pulled back from the Hub and compared with its checkpoint: no differing prediction on 6 713 test tokens (Latin), 7 593 (Old French) and 5 858 (Middle French) and 4 024 (Greek, both variants). Anonymous pulls of the public repositories work without a token. A push never changes an existing repository's visibility unless `--public` or `--private` is given; new repositories start private.
 
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.
