@@ -151,7 +151,7 @@ def render_card(config, mle, n_params, *, license, description, metrics, dataset
 
 
 # --------------------------------------------------------------------------------------------- variants
-def update_manifest(root, variant, *, description="", requires=(), metrics=None, make_default=False, languages=(), dataset_note=""):
+def update_manifest(root, variant, *, description="", requires=(), metrics=None, make_default=False, languages=(), dataset_note="", license=None):
     """Register ``variant`` (a sub-folder of ``root`` written by ``export_model``) in ``root/pie_thunder.json`` and
     refresh the repository card. A repository with a manifest holds several models that ``from_pretrained`` can pick
     between with ``variant=``; the first registered one is the default unless another is marked."""
@@ -161,10 +161,12 @@ def update_manifest(root, variant, *, description="", requires=(), metrics=None,
     m["variants"][variant] = {"path": variant, "description": description, "requires": sorted(set(requires)),
                               "metrics": metrics or {}, "dataset_note": dataset_note}
     m["languages"] = sorted(set(m.get("languages", [])) | set(languages))
+    if license:
+        m["license"] = license
     if make_default or "default" not in m:
         m["default"] = variant
     path.write_text(json.dumps(m, indent=1, ensure_ascii=False), encoding="utf8")
-    (root / CARD).write_text(render_repo_card(root.name, m), encoding="utf8")
+    (root / CARD).write_text(render_repo_card(root.name, m, license=m.get("license")), encoding="utf8")
     return m
 
 
@@ -389,7 +391,7 @@ def export_main(argv=None):
     if a.variant:
         cfg = json.loads((out / CONFIG).read_text(encoding="utf8"))
         update_manifest(a.out, a.variant, description=a.description, requires=cfg.get("requires", []), metrics=metrics,
-                        make_default=a.default, languages=a.language, dataset_note=a.dataset_note)
+                        make_default=a.default, languages=a.language, dataset_note=a.dataset_note, license=a.license)
     print(f"exported to {out}: " + ", ".join(f"{f.name} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.iterdir())))
 
 

@@ -188,7 +188,8 @@ def test_variants_default_and_choice(tmp_path):
     assert chosen.variant == "with-candidates" and chosen.annotate(sents) == hub.Annotator(cand).annotate(sents)
     card = (root / "README.md").read_text()
     assert "`base` *(default)*" in card and "with-candidates" in card and "0.9700" in card
-    hub.update_manifest(root, "with-candidates", description="x", make_default=True)
+    hub.update_manifest(root, "with-candidates", description="x", make_default=True, license="cc-by-4.0")
+    assert "license: cc-by-4.0" in (root / "README.md").read_text()
     assert hub.from_pretrained(root).variant == "with-candidates"
 
 
