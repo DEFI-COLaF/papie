@@ -27,7 +27,7 @@ authors = [
 maintainers = [
   {name = "Oriane Nédey", email = "oriane.nedey@inria.fr"}
 ]
-description = "Experimental repository for sequence labeling tasks, porting PIE main features to Pytorch Lightning"
+description = "Lemmatization and tagging for historical languages, adapted from PIE / PaPie to PyTorch Lightning"
 readme = "README.md"
 #license = "MIT"
 #license-files = ["LICEN[CS]E.*"]

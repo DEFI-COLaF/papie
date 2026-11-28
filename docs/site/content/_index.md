@@ -1,7 +1,7 @@
 ---
 title: "pie-thunder"
 ---
-**pie-thunder** is a PyTorch-Lightning library for **lemmatization and tagging** of historical languages. It is a port of Pie / PaPie {{< cite "papie" "manjavacas2019" >}}: words are embedded at character level, a sentence encoder adds context, and each task (lemma, POS, morphology) has its own decoder. Training, evaluation and checkpointing run through the Lightning CLI. **Nothing in the library is tied to a language**: the inputs are plain TSV, the encoders work on characters or bytes, and the reported experiments (Latin so far; Occitan, Old French and Middle French to follow) are examples, not limits.
+**pie-thunder** is a PyTorch-Lightning library for **lemmatization and tagging** of historical languages. It is adapted from Pie / PaPie {{< cite "papie" "manjavacas2019" >}}: words are embedded at character level, a sentence encoder adds context, and each task (lemma, POS, morphology) has its own decoder. Training, evaluation and checkpointing run through the Lightning CLI. **Nothing in the library is tied to a language**: the inputs are plain TSV, the encoders work on characters or bytes, and the reported experiments (Latin so far; Occitan, Old French and Middle French to follow) are examples, not limits.
 
 ## What it offers
 - **Several lemma decoders** — attentional, copy/pointer, Levenshtein edit, masked non-autoregressive, T5. → [Architecture]({{< relref "docs/architecture" >}})
