@@ -7,7 +7,7 @@ class Task:
     name: str
     level: Literal["token", "char"] = "token"
     decoder: Literal["linear", "attentional", "advanced_attentional", "crf",
-                     "masked", "levenshtein"] = "linear"
+                     "masked", "levenshtein", "t5"] = "linear"
     context: Literal["none", "word", "sentence", "both"] = "sentence"
     layer: int = -1
     target: bool = True
@@ -54,6 +54,15 @@ class Task:
     action_weight: float = 1.0
     replace_weight: float = 0.7
     insert_weight: float = 0.5
+    # T5LemmaDecoder (only used when decoder="t5"); label_smoothing is shared with the masked decoder
+    t5_d_model: int = 128
+    t5_d_kv: int = 32
+    t5_d_ff: int = 512
+    t5_num_layers: int = 3
+    t5_num_heads: int = 4
+    t5_dropout: float = 0.1
+    t5_max_len: int = 40
+    t5_checkpoint: Optional[str] = None   # decoder pretrained by infilling (decoder.pt)
     # AdvancedAttentionalDecoder (only used when decoder="advanced_attentional")
     use_copy: bool = True
     source_init: bool = True

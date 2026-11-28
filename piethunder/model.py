@@ -4,6 +4,7 @@ import re
 import warnings
 from collections import OrderedDict
 from copy import deepcopy
+from typing import Optional
 
 import lightning as L
 from lightning.pytorch.loggers import TensorBoardLogger
@@ -22,10 +23,21 @@ from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
 from piethunder.layers.decoders import (
     LinearDecoder, AttentionalDecoder, AdvancedAttentionalDecoder,
-    MaskedCharacterDecoder, LevenshteinDecoder)
+    MaskedCharacterDecoder, LevenshteinDecoder, T5LemmaDecoder)
 from piethunder.callbacks import PieProgressBar
 from piethunder import metrics
 from piethunder.taskscheduler import TaskScheduler
+
+
+def apply_warmup(optimizer, step, warmup_steps):
+    """Linear LR warmup, applied in place on ``optimizer`` for optimizer step ``step``
+    (0-based). Remembers each group's base lr, reaches it exactly at ``step ==
+    warmup_steps - 1`` and leaves the lr alone afterwards (so ReduceLROnPlateau still works)."""
+    if warmup_steps <= 0 or step >= warmup_steps:
+        return
+    for g in optimizer.param_groups:
+        base = g.setdefault("_warmup_base_lr", g["lr"])
+        g["lr"] = base * (step + 1) / warmup_steps
 
 
 def quantize_dynamic(model, inplace=True):
@@ -74,22 +86,35 @@ class PIEModel(nn.Module):
             byt5_model_name="google/byt5-small",
             byt5_num_layers=1,
             byt5_output_dim=None,
-            use_sentence_encoder=True
+            byt5_normalization=None,
+            use_sentence_encoder=True,
+            source_encoder=None,  # 'char_rnn' | 'byt5' | 'soter' (use_byt5 is an alias for 'byt5')
+            soter_config=None,  # kwargs for layers.soter.SoterEmbedding
+            candidates=None  # external lemma/POS candidates, see piethunder.lexicon (None = off)
     ):
         super().__init__()
 
         self.label_encoder = label_encoder
         self.tasks = tasks
         self.include_lm = include_lm
+        if source_encoder is None:
+            source_encoder = "byt5" if use_byt5 else "char_rnn"
+        if source_encoder not in ("char_rnn", "byt5", "soter"):
+            raise ValueError("source_encoder must be char_rnn, byt5 or soter")
+        self.source_encoder = source_encoder
+        use_soter = source_encoder == "soter"
+        use_byt5 = source_encoder == "byt5"
+        # byte-aligned sources (ByT5 or soter): same decoder/LM guards apply
+        byte_source = use_byt5 or use_soter
         self.use_byt5 = use_byt5
         self.use_sentence_encoder = use_sentence_encoder
 
         self.dropout = dropout
 
-        if not use_sentence_encoder and not use_byt5:
+        if not use_sentence_encoder and not byte_source:
             raise ValueError(
-                "use_sentence_encoder=False is only supported with use_byt5=True "
-                "(ByT5 already contextualizes; the char BiRNN does not).")
+                "use_sentence_encoder=False is only supported with source_encoder "
+                "'byt5' or 'soter' (they contextualize; the char BiRNN does not).")
         if not use_sentence_encoder and include_lm:
             raise ValueError(
                 "The bidirectional LM heads assume the sentence encoder's "
@@ -107,12 +132,17 @@ class PIEModel(nn.Module):
                 dropout=self.dropout
             )
 
-        if use_byt5:
+        if use_soter:
+            self.cemb = embedding.SoterEmbedding(**{
+                "output_dim": byt5_output_dim or (cemb_dim * 2),
+                "dropout": self.dropout, **(soter_config or {})})
+        elif use_byt5:
             self.cemb = embedding.ByT5Embedding(
                 model_name=byt5_model_name,
                 num_layers=byt5_num_layers,
                 output_dim=byt5_output_dim or (cemb_dim * 2),
-                dropout=self.dropout
+                dropout=self.dropout,
+                normalization=byt5_normalization
             )
         else:
             self.cemb = embedding.RNNEmbedding(
@@ -123,7 +153,10 @@ class PIEModel(nn.Module):
                 num_layers=cemb_layers,
                 cell=rnn_cell
             )
-        self.embedding = embedding.PIEEmbedding(self.wemb, self.cemb)
+        cand = None
+        if candidates:
+            cand = self._build_candidates(candidates, label_encoder)
+        self.embedding = embedding.PIEEmbedding(self.wemb, self.cemb, candidates=cand)
 
         # Sentence-level RNN (optional: ByT5 already contextualizes per-sentence,
         # so it can be bypassed -- the per-word ByT5 vectors feed decoders directly)
@@ -158,7 +191,7 @@ class PIEModel(nn.Module):
                         self.cemb.embedding_dim, context_dim=context_dim,
                         num_layers=cemb_layers, cell=rnn_cell, dropout=self.dropout)
                 elif task['decoder'].lower() == 'advanced_attentional':
-                    if use_byt5 and task.get('use_copy', True):
+                    if byte_source and task.get('use_copy', True):
                         raise ValueError(
                             "use_copy needs char-aligned source states; it is "
                             "unsupported with use_byt5 (byte-aligned source ids).")
@@ -180,8 +213,21 @@ class PIEModel(nn.Module):
                         scheduled_sampling_end=task.get('scheduled_sampling_end', None),
                         scheduled_sampling_max_epochs=task.get(
                             'scheduled_sampling_max_epochs', None))
+                elif task['decoder'].lower() == 't5':
+                    if not byte_source:
+                        raise ValueError("decoder 't5' needs a byte-level source encoder "
+                                         "(source_encoder: soter, outs_scope: prompt, or byt5).")
+                    decoder = T5LemmaDecoder(
+                        label_encoder.tasks[tname], memory_dim=self.cemb.embedding_dim,
+                        d_model=task.get('t5_d_model', 128), d_kv=task.get('t5_d_kv', 32),
+                        d_ff=task.get('t5_d_ff', 512), num_layers=task.get('t5_num_layers', 3),
+                        num_heads=task.get('t5_num_heads', 4), dropout=task.get('t5_dropout', 0.1),
+                        label_smoothing=task.get('label_smoothing', 0.1),
+                        max_len=task.get('t5_max_len', 40))
+                    if task.get('t5_checkpoint'):
+                        decoder.load_pretrained(task['t5_checkpoint'])
                 elif task['decoder'].lower() == 'masked':
-                    if use_byt5 and task.get('copy_init', False):
+                    if byte_source and task.get('copy_init', False):
                         raise ValueError(
                             "copy_init is unsupported with use_byt5: source ids "
                             "are char-aligned, ByT5 source states are byte-aligned.")
@@ -215,7 +261,7 @@ class PIEModel(nn.Module):
                         length_beam=task.get('length_beam', 1),
                         dropout=self.dropout)
                 elif task['decoder'].lower() == 'levenshtein':
-                    if use_byt5:
+                    if byte_source:
                         raise ValueError(
                             "The Levenshtein decoder needs char-aligned source "
                             "states; it is unsupported with use_byt5 (byte-aligned).")
@@ -279,6 +325,21 @@ class PIEModel(nn.Module):
                 sent_hidden_size,
                 loss_ignore_index=-100
             )
+
+    def _build_candidates(self, cfg, label_encoder):
+        """``model.candidates``: sources (see piethunder.lexicon.sources), ``inject``
+        (emb|outs), ``pos_task`` (task whose labels are the POS vocabulary, default ``pos``),
+        ``pos_vocab`` (explicit list, wins), ``lemma_hash_dim``, ``dropout``, ``lowercase``."""
+        from piethunder.lexicon import CandidateFeatures
+        cfg = dict(cfg)
+        pos_vocab = cfg.pop("pos_vocab", None)
+        pos_task = cfg.pop("pos_task", "pos")
+        if pos_vocab is None and pos_task in label_encoder.tasks:
+            pos_vocab = [s for s in label_encoder.tasks[pos_task].inverse_table
+                         if isinstance(s, str) and not (s.startswith("<") and s.endswith(">"))]
+        emb_dim = self.cemb.embedding_dim + (self.wemb.embedding_dim if self.wemb is not None else 0)
+        return CandidateFeatures(emb_dim=emb_dim, outs_dim=self.cemb.embedding_dim,
+                                 pos_vocab=pos_vocab, **cfg)
 
     def enable_cache(self, maxsize=100000):
         """Enable the char-embedding cache for inference (see RNNEmbedding).
@@ -663,18 +724,27 @@ class PIEModel(nn.Module):
                     label_encoder_pretrained, state_dict_pretrained, is_task=True)
                 model_params_loaded.extend(
                     [f"{module_name}.{p}" for p in load_stats['params_updated']])
+            elif isinstance(decoder, T5LemmaDecoder):
+                warnings.warn(
+                    f"Vocabulary-aware transfer of the T5 decoder ('{tname}') is not implemented; use "
+                    f"`model.init_from` (exact load, same label vocabulary) or the task's `t5_checkpoint`. "
+                    f"'{module_name}' is left at its fresh initialization.")
+                continue
             elif isinstance(decoder, AttentionalDecoder):
-                # label-related params (embs, proj, nll_weight) label-by-label
+                # label-related params (embs, proj, nll_weight) label-by-label ...
+                label_params = "^(embs|proj|nll_weight)"
                 load_stats = load_state_dict_label_by_label(
                     decoder, module_name, tname,
                     label_encoder_pretrained, state_dict_pretrained, is_task=True,
-                    exclude_params_regex="^(rnn)|(attn)")
+                    exclude_params_regex=f"^(?!{label_params[1:]})")
                 model_params_loaded.extend(
                     [f"{module_name}.{p}" for p in load_stats['params_updated']])
-                # rnn + attn loaded in block (vocab-independent)
-                for sub in ("rnn", "attn"):
-                    params_updated = load_pretrained_module_in_block(
-                        getattr(decoder, sub), f"{module_name}.{sub}")
+                # ... every other sub-module (rnn, attn, and for the advanced decoder the copy gate,
+                # source-init layers, ...) is vocabulary-independent: loaded in block
+                for sub, child in decoder.named_children():
+                    if sub in ("embs", "proj") or not any(True for _ in child.parameters()):
+                        continue
+                    params_updated = load_pretrained_module_in_block(child, f"{module_name}.{sub}")
                     model_params_loaded.extend(
                         [f"{module_name}.{sub}.{p}" for p in params_updated])
             elif isinstance(decoder, MaskedCharacterDecoder):
@@ -685,7 +755,7 @@ class PIEModel(nn.Module):
                 continue
             else:
                 raise NotImplementedError(
-                    f"Can only warm-start Linear/Attentional decoders "
+                    f"Can only warm-start Linear and attentional-family decoders "
                     f"(found {type(decoder)})")
 
         # Report anything left uninitialized (kept at its fresh init)
@@ -705,19 +775,36 @@ class PieThunder(L.LightningModule):
             task_scheduler_config: dict,
             optimizer_config: dict,
             lr_scheduler_config: dict,
-            sample_log_n: int = 20
+            sample_log_n: int = 20,
+            candidates: Optional[dict] = None,
+            init_from: Optional[str] = None,
+            init_from_mode: str = "exact",
+            init_from_exclude: Optional[list] = None
     ):
+        """``init_from``: path of a pie-thunder checkpoint whose weights warm-start this model when
+        training begins (``fit`` without ``--ckpt_path``; exact load, so architecture and label
+        vocabulary must match; fresh optimizer and scheduler). Used by ``fit-silver`` to fine-tune on gold data after a silver phase.
+
+        ``candidates`` (top level on purpose, so a small yaml can be layered on any config
+        with ``-c``): external lemma/POS candidate features, see ``piethunder.lexicon`` and
+        ``configs/example_candidates.yaml``. ``None`` = off."""
         super().__init__()
         self.multilabelencoder = multilabelencoder
         self.tasks = tasks_dict
         self.include_lm = include_lm
         self.sample_log_n = sample_log_n
+        if init_from_mode not in ("exact", "transfer"):
+            raise ValueError("init_from_mode must be 'exact' or 'transfer'")
+        self.init_from = init_from
+        self.init_from_mode = init_from_mode
+        self.init_from_exclude = list(init_from_exclude or [])
+        self._init_from_done = False
 
         self.model = PIEModel(
             label_encoder=multilabelencoder,
             tasks=self.tasks,
             include_lm=include_lm,
-            **model_config
+            **({**model_config, "candidates": candidates} if candidates else model_config)
         )
 
         # Setup training schedulers
@@ -887,6 +974,9 @@ class PieThunder(L.LightningModule):
             c for c in self.trainer.callbacks if not isinstance(c, ProgressBar)]
         return [PieProgressBar()]
 
+    def on_before_optimizer_step(self, optimizer):
+        apply_warmup(optimizer, self.trainer.global_step, getattr(self, "warmup_steps", 0))
+
     def configure_optimizers(self):
         return_dict = {}
 
@@ -906,6 +996,8 @@ class PieThunder(L.LightningModule):
         # Instantiate optimizer
         optimizer_config_copy = deepcopy(self.optimizer_config)
         del optimizer_config_copy["name"]
+        # optional linear warmup (not an optimizer kwarg): applied in on_before_optimizer_step
+        self.warmup_steps = int(optimizer_config_copy.pop("warmup_steps", 0))
         optimizer = optimizer_class(self.parameters(), **optimizer_config_copy)
         return_dict["optimizer"] = optimizer
 
@@ -1216,6 +1308,23 @@ class PieThunder(L.LightningModule):
         layers for faster CPU inference. Call after loading, before predicting."""
         quantize_dynamic(self.model, inplace=True)
         return self
+
+    def setup(self, stage=None):
+        # warm start from `init_from` once, at the beginning of a fresh fit (never when resuming
+        # from a checkpoint, and never in load_from_checkpoint, which does not call setup)
+        if (stage == "fit" and self.init_from and not self._init_from_done
+                and getattr(self.trainer, "ckpt_path", None) is None):
+            if self.init_from_mode == "transfer":
+                self.init_from_pretrained(self.init_from, exclude=self.init_from_exclude)
+            else:
+                ckpt = torch.load(self.init_from, map_location="cpu", weights_only=False)
+                try:  # same architecture and vocabulary (e.g. silver -> gold): exact load
+                    self.load_state_dict(ckpt["state_dict"], strict=True)
+                except RuntimeError as e:
+                    raise RuntimeError(
+                        f"init_from={self.init_from!r} does not match this model (different architecture or "
+                        f"label vocabulary). Set init_from_mode: transfer for a vocabulary-aware transfer. {e}") from e
+            self._init_from_done = True
 
     def init_from_pretrained(self, ckpt_path, exclude=[]):
         """Warm-start this (freshly built) model from a pretrained pie-thunder

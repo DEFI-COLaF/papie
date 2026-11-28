@@ -42,6 +42,17 @@ class PieCLI(LightningCLI):
 
 
 def cli_main():
+    import sys
+    torch.set_float32_matmul_precision("high")  # TF32 matmuls on Ampere+ (no-op on CPU)
+    if len(sys.argv) > 1 and sys.argv[1] == "distill-embeddings":
+        from piethunder.pretrain.distill import main
+        return main(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("fit-silver", "annotate"):
+        from piethunder import silver
+        return {"fit-silver": silver.fit_silver, "annotate": silver.annotate}[sys.argv[1]](sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "cpu-benchmark":
+        from piethunder.benchmark import main
+        return main(sys.argv[2:])
     PieCLI(PieThunder, PieDataModule)
 
 
