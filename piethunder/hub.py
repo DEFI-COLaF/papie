@@ -259,7 +259,7 @@ class Annotator:
 
         ``workers > 1`` (CPU) spreads the sentences over that many single-thread processes, each holding its own copy of
         the model: these models are small, so this scales far better than giving one process many threads. The result is
-        the same as with ``workers=1``. Needs an annotator loaded with ``load_model`` / ``from_pretrained``."""
+        the same as with ``workers=1`` in fp32; with INT8 a few tokens can differ (dynamic quantization scales each batch). Needs an annotator loaded with ``load_model`` / ``from_pretrained``."""
         if workers > 1 and len(sentences) > 1:
             return self._annotate_parallel(sentences, batch_size, workers, shard_size)
         chunks, owners = [], []

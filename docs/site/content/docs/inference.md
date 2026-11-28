@@ -24,12 +24,16 @@ These models are small, so extra threads inside one process help little (see the
 
 ```python
 tagger = from_pretrained("<org>/<name>").quantize()
-tagger.annotate(sentences, workers=8)           # same output as workers=1
+tagger.annotate(sentences, workers=8)           # fp32: the same output as workers=1
 ```
 ```bash
 python -m piethunder.cli annotate --model <org>/<name> --input raw.txt --output tagged.tsv --workers 8 --quantize
 ```
 Sentences are sorted by length and handed out in shards, so every process gets batches of similar lengths and the order of the result is unchanged. It needs a model loaded from an exported folder or a Hub repository (each process loads it once), and it is meant for CPU.
+
+- **fp32:** the output is identical to a single process (the tests check it).
+- **INT8:** dynamic quantization scales the activations of each batch, so a different batching, with workers or just another `batch_size`, can change a very small number of tokens (1 of 986 in a check on Latin). The accuracy is unchanged on average.
+- **Scripts:** the worker processes are started fresh and import your script, so call `annotate(..., workers=N)` under `if __name__ == "__main__":`, as with any Python multiprocessing code.
 
 ## Finished words leave the decoder batch
 The greedy lemma decoder stops feeding a word to the network as soon as it has produced its end-of-word symbol, and trims the source states to the longest word still running. Most lemmas are short, so later steps handle a few words instead of the whole batch. The output is identical to decoding the whole batch to the end (the tests compare the two).
