@@ -22,6 +22,21 @@ python -m pytest -q
 
 The documentation site is built with Hugo from `docs/site/` (`hugo --source docs/site`) and published to GitHub Pages by the `docs` workflow.
 
+## Citation
+
+If you use pie-thunder, please cite (GitHub's "Cite this repository" button reads [`CITATION.cff`](CITATION.cff)):
+
+> Oriane Nédey, Rachel Bawden, Benoît Sagot and Thibault Clérice. 2026. *pie-thunder: lemmatization and tagging for historical languages* (software).
+
+```bibtex
+@software{nedey_pie_thunder,
+  author = {N{\'e}dey, Oriane and Bawden, Rachel and Sagot, Beno{\^i}t and Cl{\'e}rice, Thibault},
+  title  = {pie-thunder: lemmatization and tagging for historical languages},
+  year   = {2026},
+  note   = {Software}
+}
+```
+
 ## Original work
 
 pie-thunder is adapted from Pie and its fork PaPie. If you use the architecture, please also cite the original article:

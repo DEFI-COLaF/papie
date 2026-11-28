@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use pie-thunder, please cite it as below. If you use the architecture, please also cite the original Pie article (see references)."
+type: software
+title: "pie-thunder: lemmatization and tagging for historical languages"
+abstract: "A PyTorch-Lightning library for lemmatization and tagging (POS, morphology) of historical languages, adapted from Pie / PaPie."
+authors:
+  - family-names: "Nédey"
+    given-names: "Oriane"
+  - family-names: "Bawden"
+    given-names: "Rachel"
+  - family-names: "Sagot"
+    given-names: "Benoît"
+  - family-names: "Clérice"
+    given-names: "Thibault"
+    orcid: "https://orcid.org/0000-0003-1852-9204"
+date-released: "2026-11-28"
+repository-code: "https://github.com/DEFI-COLaF/pie-thunder"
+url: "https://defi-colaf.github.io/pie-thunder/"
+keywords:
+  - lemmatization
+  - POS tagging
+  - historical languages
+  - pytorch-lightning
+references:
+  - type: conference-paper
+    title: "Improving Lemmatization of Non-Standard Languages with Joint Learning"
+    authors:
+      - family-names: "Manjavacas"
+        given-names: "Enrique"
+      - family-names: "Kádár"
+        given-names: "Ákos"
+      - family-names: "Kestemont"
+        given-names: "Mike"
+    collection-title: "Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies"
+    collection-type: proceedings
+    conference:
+      name: "NAACL-HLT 2019"
+    publisher:
+      name: "Association for Computational Linguistics"
+    year: 2019
+    start: 1493
+    end: 1503
+    url: "https://arxiv.org/abs/1903.06939"
