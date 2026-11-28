@@ -94,17 +94,20 @@ def test_push_is_private_by_default_and_checks_folder(tmp_path):
     with mock.patch("huggingface_hub.HfApi") as api:
         hub.push_to_hub(out, "org/name")
         inst = api.return_value
-        assert inst.create_repo.call_args.kwargs["private"] is True
+        assert inst.create_repo.call_args.kwargs["private"] is True               # new repositories start private
+        assert not inst.update_repo_settings.called                                # a routine push never changes visibility
         assert inst.upload_folder.call_args.kwargs["repo_id"] == "org/name"
         hub.push_to_hub(out, "org/name", private=False)
-        assert inst.create_repo.call_args.kwargs["private"] is False
+        assert inst.update_repo_settings.call_args.kwargs["private"] is False      # explicit request only
     with pytest.raises(FileNotFoundError):
         hub.push_to_hub(tmp_path, "org/name")
 
 
 def test_from_pretrained_downloads_only_model_files(tmp_path):
+    from huggingface_hub.errors import EntryNotFoundError
     out = hub.export_model(tiny_model(), tmp_path / "m")
-    with mock.patch("huggingface_hub.snapshot_download", return_value=str(out)) as dl:
+    with mock.patch("huggingface_hub.hf_hub_download", side_effect=EntryNotFoundError("no manifest")), \
+            mock.patch("huggingface_hub.snapshot_download", return_value=str(out)) as dl:
         tagger = hub.from_pretrained("org/name", revision="abc123")
     kw = dl.call_args.kwargs
     assert kw["repo_id"] == "org/name" and kw["revision"] == "abc123"
@@ -220,3 +223,15 @@ def test_push_checks_every_variant(tmp_path):
     (root / "base" / "model.safetensors").unlink()
     with pytest.raises(FileNotFoundError, match="base/model.safetensors"):
         hub.push_to_hub(root, "org/name")
+
+
+def test_missing_manifest_means_single_model_but_other_errors_surface(tmp_path):
+    from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
+    out = hub.export_model(tiny_model(), tmp_path / "m")
+    with mock.patch("huggingface_hub.hf_hub_download", side_effect=EntryNotFoundError("no manifest")), \
+            mock.patch("huggingface_hub.snapshot_download", return_value=str(out)):
+        assert hub.from_pretrained("org/single").variant is None
+    resp = mock.Mock(status_code=401, headers={})
+    with mock.patch("huggingface_hub.hf_hub_download", side_effect=RepositoryNotFoundError("private?", response=resp)):
+        with pytest.raises(RepositoryNotFoundError):                              # not mistaken for a single-model repo
+            hub.from_pretrained("org/private")

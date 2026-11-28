@@ -214,9 +214,10 @@ def available_variants(repo_or_path, revision=None, token=None):
         m = _read_manifest(repo_or_path)
     else:
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import EntryNotFoundError
         try:
             m = json.loads(Path(hf_hub_download(str(repo_or_path), MANIFEST, revision=revision, token=token)).read_text(encoding="utf8"))
-        except Exception:
+        except EntryNotFoundError:
             m = None
     return list(m["variants"]) if m else []
 
@@ -330,11 +331,12 @@ def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optio
         tagger.variant = name
         return tagger
     from huggingface_hub import hf_hub_download, snapshot_download
+    from huggingface_hub.errors import EntryNotFoundError
     repo = str(repo_or_path)
     try:
         m = json.loads(Path(hf_hub_download(repo, MANIFEST, revision=revision, cache_dir=cache_dir, token=token)).read_text(encoding="utf8"))
-    except Exception:
-        m = None
+    except EntryNotFoundError:      # no manifest: a single-model repository
+        m = None                    # (anything else, e.g. a private repo without a token, is raised as it is)
     if m is None:
         if variant:
             raise ValueError(f"{repo} is a single-model repository; it has no variant {variant!r}")
@@ -349,9 +351,10 @@ def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optio
 
 
 # --------------------------------------------------------------------------------------------- push
-def push_to_hub(folder, repo_id, *, private=True, token=None, commit_message="Add pie-thunder model",
+def push_to_hub(folder, repo_id, *, private=None, token=None, commit_message="Add pie-thunder model",
                 revision=None, create_pr=False):
-    """Upload an exported folder. Repositories are created **private** unless ``private=False``."""
+    """Upload an exported folder. A new repository is created **private**; an existing one keeps its visibility unless
+    ``private`` is given explicitly (``True`` or ``False``), so a routine push can never change it by accident."""
     from huggingface_hub import HfApi
     folder = Path(folder)
     m = _read_manifest(folder)
@@ -360,7 +363,9 @@ def push_to_hub(folder, repo_id, *, private=True, token=None, commit_message="Ad
     if missing:
         raise FileNotFoundError(f"{folder} is not an exported model (missing {missing}); run export-model first")
     api = HfApi(token=token)
-    api.create_repo(repo_id, private=private, exist_ok=True, repo_type="model")
+    api.create_repo(repo_id, private=True if private is None else private, exist_ok=True, repo_type="model")
+    if private is not None:
+        api.update_repo_settings(repo_id, private=private, repo_type="model")
     return api.upload_folder(folder_path=str(folder), repo_id=repo_id, repo_type="model", revision=revision,
                              commit_message=commit_message, create_pr=create_pr)
 
@@ -400,9 +405,12 @@ def push_main(argv=None):
     ap = argparse.ArgumentParser(prog="piethunder push-model", description="Upload an exported folder to the Hugging Face Hub.")
     ap.add_argument("folder")
     ap.add_argument("repo_id", help="e.g. my-org/pie-thunder-grc-lemma-pos")
-    ap.add_argument("--public", action="store_true", help="create the repo public (default: private)")
+    vis = ap.add_mutually_exclusive_group()
+    vis.add_argument("--public", action="store_true", help="make the repository public")
+    vis.add_argument("--private", action="store_true", help="make the repository private")
     ap.add_argument("--message", default="Add pie-thunder model")
     ap.add_argument("--create-pr", action="store_true", help="open a pull request instead of pushing to main")
     a = ap.parse_args(argv)
-    info = push_to_hub(a.folder, a.repo_id, private=not a.public, commit_message=a.message, create_pr=a.create_pr)
-    print(f"pushed {a.folder} to {a.repo_id} ({'public' if a.public else 'private'}): {info}")
+    private = False if a.public else (True if a.private else None)
+    info = push_to_hub(a.folder, a.repo_id, private=private, commit_message=a.message, create_pr=a.create_pr)
+    print(f"pushed {a.folder} to {a.repo_id} (visibility {'set to ' + ('private' if private else 'public') if private is not None else 'unchanged; new repositories are private'}): {info}")
