@@ -235,3 +235,14 @@ def test_missing_manifest_means_single_model_but_other_errors_surface(tmp_path):
     with mock.patch("huggingface_hub.hf_hub_download", side_effect=RepositoryNotFoundError("private?", response=resp)):
         with pytest.raises(RepositoryNotFoundError):                              # not mistaken for a single-model repo
             hub.from_pretrained("org/private")
+
+
+def test_parallel_workers_give_the_same_annotations(tmp_path):
+    out = hub.export_model(tiny_model(), tmp_path / "m", max_sent_len=4)
+    tagger = hub.load_model(out)
+    sents = [["cano", "arma", "viri"][: 1 + i % 3] * (1 + i % 3) for i in range(23)] + [["arma"] * 9]   # varied lengths, one chunked
+    ref = tagger.annotate(sents)
+    assert tagger.annotate(sents, workers=2, shard_size=5) == ref          # order and content preserved
+    assert tagger.annotate(sents[:1], workers=4) == ref[:1]                 # fewer sentences than workers
+    with pytest.raises(ValueError, match="exported model"):
+        hub.Annotator(tiny_model()).annotate(sents, workers=2)

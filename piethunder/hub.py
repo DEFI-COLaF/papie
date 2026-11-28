@@ -233,11 +233,14 @@ class Annotator:
         self.max_sent_len = max_sent_len
         self.device = device
         self.variant = None
+        self.folder = None          # the exported folder it was loaded from (needed by ``workers > 1``)
+        self.quantized = False
         self.tasks = [t for t in model.tasks if t != "lm"]
 
     def quantize(self):
         """INT8 dynamic quantization (CPU only; about 1.5x faster, accuracy unchanged in our tests)."""
         self.model.quantize()
+        self.quantized = True
         return self
 
     def _batch(self, sents):
@@ -249,9 +252,16 @@ class Annotator:
         return {"word_ids": word_ids.to(self.device), "word_lengths": wlen.to(self.device),
                 "char_ids": char_ids.to(self.device), "char_lengths": clen.to(self.device), "raw_words": sents}
 
-    def annotate(self, sentences: Sequence[Sequence[str]], batch_size: int = 64) -> List[List[Dict[str, str]]]:
+    def annotate(self, sentences: Sequence[Sequence[str]], batch_size: int = 64,
+                 workers: int = 1, shard_size: int = 512) -> List[List[Dict[str, str]]]:
         """Tag tokenised sentences. Returns, per sentence, one dict per token: ``{"token": ..., "<task>": label}``.
-        Sentences longer than ``max_sent_len`` are cut into chunks and re-joined."""
+        Sentences longer than ``max_sent_len`` are cut into chunks and re-joined.
+
+        ``workers > 1`` (CPU) spreads the sentences over that many single-thread processes, each holding its own copy of
+        the model: these models are small, so this scales far better than giving one process many threads. The result is
+        the same as with ``workers=1``. Needs an annotator loaded with ``load_model`` / ``from_pretrained``."""
+        if workers > 1 and len(sentences) > 1:
+            return self._annotate_parallel(sentences, batch_size, workers, shard_size)
         chunks, owners = [], []
         for si, s in enumerate(sentences):
             s = list(s)
@@ -285,6 +295,42 @@ class Annotator:
         return result
 
 
+    def _annotate_parallel(self, sentences, batch_size, workers, shard_size):
+        import concurrent.futures as cf
+        import multiprocessing as mp
+        if self.folder is None:
+            raise ValueError("workers > 1 needs an annotator loaded from an exported model (load_model / from_pretrained)")
+        if self.device != "cpu":
+            raise ValueError("workers > 1 is for CPU inference")
+        order = sorted(range(len(sentences)), key=lambda i: len(sentences[i]))      # similar lengths per shard/batch
+        shard_size = max(1, min(shard_size, -(-len(order) // (workers * 2))))        # at least 2 shards per worker
+        shards = [order[i:i + shard_size] for i in range(0, len(order), shard_size)]
+        result = [None] * len(sentences)
+        with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), initializer=_worker_init,
+                                    initargs=(str(self.folder), self.quantized)) as pool:
+            jobs = [([list(sentences[i]) for i in shard], batch_size) for shard in shards]
+            for shard, rows in zip(shards, pool.map(_worker_run, *zip(*jobs))):
+                for i, row in zip(shard, rows):
+                    result[i] = row
+        return result
+
+
+_WORKER = None
+
+
+def _worker_init(folder, quantized):
+    """Per-process setup: one thread, the model loaded once."""
+    global _WORKER
+    torch.set_num_threads(1)
+    _WORKER = load_model(folder)
+    if quantized:
+        _WORKER.quantize()
+
+
+def _worker_run(sentences, batch_size):
+    return _WORKER.annotate(sentences, batch_size=batch_size)
+
+
 def load_model(path, device="cpu") -> Annotator:
     """Load an exported folder."""
     from safetensors.torch import load_file
@@ -309,7 +355,9 @@ def load_model(path, device="cpu") -> Annotator:
     real_missing = [k for k in missing if not k.startswith(ALIAS_PREFIXES)]
     if real_missing or unexpected:
         raise ValueError(f"weights do not match the architecture: missing {real_missing[:5]}, unexpected {list(unexpected)[:5]}")
-    return Annotator(model, max_sent_len=config.get("inference", {}).get("max_sent_len"), device=device)
+    tagger = Annotator(model, max_sent_len=config.get("inference", {}).get("max_sent_len"), device=device)
+    tagger.folder = p
+    return tagger
 
 
 def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optional[str] = None, cache_dir=None,

@@ -19,6 +19,21 @@ Profiling the copy-decoder model, **66 %** of CPU time is the autoregressive lem
 
 {{< diagram "profile" >}}
 
+## Several processes instead of many threads
+These models are small, so extra threads inside one process help little (see the 1-thread and 8-thread columns above). Splitting the sentences over several **single-thread processes**, each with its own copy of the model, uses the cores much better:
+
+```python
+tagger = from_pretrained("<org>/<name>").quantize()
+tagger.annotate(sentences, workers=8)           # same output as workers=1
+```
+```bash
+python -m piethunder.cli annotate --model <org>/<name> --input raw.txt --output tagged.tsv --workers 8 --quantize
+```
+Sentences are sorted by length and handed out in shards, so every process gets batches of similar lengths and the order of the result is unchanged. It needs a model loaded from an exported folder or a Hub repository (each process loads it once), and it is meant for CPU.
+
+## Finished words leave the decoder batch
+The greedy lemma decoder stops feeding a word to the network as soon as it has produced its end-of-word symbol, and trims the source states to the longest word still running. Most lemmas are short, so later steps handle a few words instead of the whole batch. The output is identical to decoding the whole batch to the end (the tests compare the two).
+
 ## ONNX
 Exporting the character and sentence BiRNN blocks to ONNX works and is numerically identical (max difference 1e-7), but **ONNX Runtime was not faster** than PyTorch's own CPU kernels for them (LSTM 28 vs 30 ms, GRU 30 vs 15 ms on a 600-word batch; ORT's INT8 LSTM no better). The remaining 66 % is a data-dependent decoding loop that does not export without a rewrite. ONNX is therefore **not recommended** for these models; INT8 quantization is.
 

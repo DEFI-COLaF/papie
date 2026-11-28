@@ -208,6 +208,9 @@ def annotate(argv=None):
     ap.add_argument("--max-sent-len", type=int, default=35, help="longer sentences are split")
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--device", default="cpu", help="cpu | cuda")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="--model only, CPU: that many single-thread processes (much faster than many threads in one)")
+    ap.add_argument("--quantize", action="store_true", help="--model only, CPU: INT8 dynamic quantization (about 1.5x faster)")
     a = ap.parse_args(argv)
 
     import torch
@@ -215,7 +218,9 @@ def annotate(argv=None):
         from piethunder.hub import from_pretrained
         tagger = from_pretrained(a.model, variant=a.variant, revision=a.revision, device=a.device)
         sents = [s[i:i + a.max_sent_len] for s in read_raw(a.input) for i in range(0, len(s), a.max_sent_len)]
-        rows = tagger.annotate(sents, batch_size=a.batch_size)
+        if a.quantize:
+            tagger.quantize()
+        rows = tagger.annotate(sents, batch_size=a.batch_size, workers=a.workers)
         cols = list(tagger.tasks)
         with open(a.output, "w", encoding="utf8") as f:
             f.write("\t".join(["token"] + cols) + "\n")
@@ -225,6 +230,8 @@ def annotate(argv=None):
         return
     if not (a.config and a.ckpt):
         raise SystemExit("give either --model, or both -c/--config and --ckpt")
+    if a.workers > 1 or a.quantize:
+        raise SystemExit("--workers / --quantize work with --model (an exported model); export the checkpoint first")
     from piethunder.benchmark import _build
 
     cfg = load_config(a.config)

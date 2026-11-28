@@ -225,29 +225,55 @@ class AdvancedAttentionalDecoder(AttentionalDecoder):
 
     @torch.no_grad()
     def predict_max(self, enc_outs, lengths, max_seq_len=20, bos=None, eos=None,
-                    context=None, source_ids=None):
+                    context=None, source_ids=None, prune=True):
         """Greedy decode, seeded with the source-conditioned hidden state and using
-        the copy mixture. Decodes up to ``max_seq_len`` steps (stops early once all
-        words have emitted <eos>); returns ``(hyps, scores)`` like the parent."""
+        the copy mixture; returns ``(hyps, scores)`` like the parent.
+
+        With ``prune`` (default) words that emitted <eos> leave the batch, and the
+        source states are trimmed to the longest remaining word, so later steps get
+        cheaper: the output is identical to ``prune=False`` (which keeps every word
+        until all are done, the previous behaviour)."""
         eos = eos or self.label_encoder.get_eos()
         bos = bos or self.label_encoder.get_bos()
         batch, device = enc_outs.size(1), enc_outs.device
 
         hidden = self._source_hidden(enc_outs, lengths) if self.source_init else None
         inp = torch.full((batch,), bos, dtype=torch.int64, device=device)
-        finished = torch.zeros(batch, dtype=torch.bool, device=device)
         scores = torch.zeros(batch, dtype=torch.float64, device=device)
         hyps = []
+        # prune=False keeps every word in the batch; `alive` maps rows -> original word index
+        finished = torch.zeros(batch, dtype=torch.bool, device=device)
+        alive = torch.arange(batch, device=device)
 
         for _ in range(max_seq_len):
             out, hidden, _ = self._step(
                 inp, hidden, enc_outs, lengths, context, source_ids)
             score, inp = out.max(1)
-            hyps.append(inp)
-            scores += score.masked_fill(finished, 0).to(scores.dtype)
-            finished = finished | (inp == eos)
-            if bool(finished.all()):
+            if not prune:
+                hyps.append(inp)
+                scores += score.masked_fill(finished, 0).to(scores.dtype)
+                finished = finished | (inp == eos)
+                if bool(finished.all()):
+                    break
+                continue
+
+            row = torch.full((batch,), eos, dtype=torch.int64, device=device)
+            row[alive] = inp
+            hyps.append(row)
+            scores[alive] += score.to(scores.dtype)          # the <eos> step counts, as before
+            keep = (inp != eos).nonzero().squeeze(1)
+            if keep.numel() == 0:
                 break
+            if keep.numel() < alive.numel():
+                alive, inp, lengths = alive[keep], inp[keep], lengths[keep]
+                if context is not None:
+                    context = context[keep]
+                if hidden is not None:
+                    hidden = self._index_hidden(hidden, keep)
+                longest = int(lengths.max())
+                enc_outs = enc_outs[:longest, keep]
+                if source_ids is not None:
+                    source_ids = source_ids[:longest, keep]
 
         hyps = torch.stack(hyps, dim=0).t().tolist()
         hyps = [self.label_encoder.stringify(hyp) for hyp in hyps]
