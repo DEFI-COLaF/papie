@@ -66,6 +66,15 @@ Without `variant` the default is loaded; an unknown name lists the available one
 ## Candidate features
 A model trained with Collatinus candidate features can be exported: the published config keeps the source description (the tag mapping) but removes local paths, and the card lists the extra dependency (`pip install pycollatinus`). Loading imports it, and says what to install if it is missing. Dictionary sources are local files and are refused. The candidate layers' weights are part of the weights file.
 
+## Published models
+
+| Repository | Variants | Visibility | License |
+|---|---|---|---|
+| [`biblissima-textes/pie-thunder-latin`](https://huggingface.co/biblissima-textes/pie-thunder-latin) | `base` (default), `collatinus` (needs `pycollatinus`) | public | CC-BY 4.0 |
+| [`biblissima-textes/pie-thunder-french`](https://huggingface.co/biblissima-textes/pie-thunder-french) | `old` (Old French, OF3C) | private for now | not set yet |
+
+Both Latin variants and the Old French model were pulled back from the Hub and compared with their checkpoints: no differing prediction on 6 713 and 7 593 test tokens. Anonymous pulls of the public Latin repository work without a token.
+
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.
 - **Push private first**, check the card, then make the repository public.
@@ -74,7 +83,7 @@ A model trained with Collatinus candidate features can be exported: the publishe
 - The `format_version` in `config.json` lets newer versions of the library refuse, with a clear message, a folder they cannot read.
 
 ## Checked
-Exporting the best Latin checkpoint and loading the folder gave **identical lemma and POS predictions on 6 713 test tokens** (0 differences), in the unit tests an exported tiny model round-trips, the Hub client is mocked (private by default, only model files downloaded), and mismatched weights and newer formats are rejected. The two-variant layout above was verified with the Latin models (base and Collatinus): both reproduce their checkpoints exactly. Nothing has been uploaded to the Hub from this work yet.
+Exporting the best Latin checkpoint and loading the folder gave **identical lemma and POS predictions on 6 713 test tokens** (0 differences), in the unit tests an exported tiny model round-trips, the Hub client is mocked (private by default, only model files downloaded), and mismatched weights and newer formats are rejected. The two-variant layout above was verified with the Latin models (base and Collatinus): both reproduce their checkpoints exactly. 
 
 ## Not supported yet
 Models that use a frozen external encoder (`byt5`, `soter`: the encoder weights are not in the checkpoint) and candidate sources that are local files (dictionaries) cannot be exported; the command stops with an explanation.

@@ -57,7 +57,7 @@ render_card(config, mle, n_params, *, license, description, metrics, dataset_not
 ### `update_manifest`
 
 ```python
-update_manifest(root, variant, *, description='', requires=(), metrics=None, make_default=False, languages=(), dataset_note='')
+update_manifest(root, variant, *, description='', requires=(), metrics=None, make_default=False, languages=(), dataset_note='', license=None)
 ```
 
 <pre class="doc">Register <code>variant</code> (a sub-folder of <code>root</code> written by <code>export_model</code>) in <code>root/pie_thunder.json</code> and

@@ -1,0 +1,5 @@
+- {run: "Old French model (OF3C) on Old French", lemma: 0.9344, pos: 0.9452, note: "OF3C NCA test sample, 34k tokens; dev lemma 0.977"}
+- {run: "Old French model on Middle French, no adaptation", lemma: 0.8821, pos: 0.9021, note: "Middle French test, 12.0k tokens"}
+- {run: "Middle French from scratch", lemma: 0.8857, pos: 0.9298, note: "Middle French test"}
+- {run: "Middle French fine-tuned from the Old French model", lemma: 0.9236, pos: 0.9445, note: "Middle French test; **+3.8 lemma, +1.5 POS** over scratch"}
+- {run: "same fine-tuned model on Old French", lemma: 0.9168, pos: 0.9505, note: "OF3C test: −1.8 lemma, +0.5 POS versus the Old French model"}
