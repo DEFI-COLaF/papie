@@ -1,0 +1,5 @@
+{{/* {{< results file="experiments" >}} renders data/<file>.yaml: list of {run, lemma, pos, note} */}}
+{{ $d := index hugo.Data (.Get "file") }}
+<table class="res"><thead><tr><th>Run</th><th>Lemma acc.</th><th>POS acc.</th><th>Note</th></tr></thead><tbody>
+{{ range $d }}<tr><td>{{ .run }}</td><td>{{ with .lemma }}{{ printf "%.4f" . }}{{ else }}–{{ end }}</td><td>{{ with .pos }}{{ printf "%.4f" . }}{{ else }}–{{ end }}</td><td>{{ .note | markdownify }}</td></tr>{{ end }}
+</tbody></table>

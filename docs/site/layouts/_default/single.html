@@ -1,0 +1,8 @@
+{{ define "main" }}
+<article>
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
+  {{ if gt (len .TableOfContents) 80 }}<aside class="toc"><b>On this page</b>{{ .TableOfContents }}</aside>{{ end }}
+  {{ .Content }}
+</article>
+{{ end }}

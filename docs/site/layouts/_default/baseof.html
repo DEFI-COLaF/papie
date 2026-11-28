@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ site.Language.Locale }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ .Title }} · pie-thunder{{ end }}</title>
+  <meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ site.Params.description }}{{ end }}">
+  <link rel="stylesheet" href="{{ "css/site.css" | relURL }}">
+  {{ if site.Params.math }}
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+    onload="renderMathInElement(document.body,{delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}]})"></script>
+  {{ end }}
+</head>
+<body>
+<header class="top"><a class="brand" href="{{ "" | relURL }}">pie-thunder</a>
+  <span class="tag">lemmatization · tagging · any language</span></header>
+<div class="layout">
+  <nav class="side">{{ partial "nav.html" . }}</nav>
+  <main>{{ block "main" . }}{{ end }}</main>
+</div>
+<footer>{{ with site.Params.repo }}<a href="{{ . }}">repository</a> · {{ end }}built with Hugo {{ hugo.Version }}</footer>
+</body></html>

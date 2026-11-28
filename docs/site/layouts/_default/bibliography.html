@@ -1,0 +1,12 @@
+{{ define "main" }}
+<article><h1>{{ .Title }}</h1>{{ .Content }}
+<ol class="bib">
+{{ range $key, $r := hugo.Data.references }}{{ end }}
+{{ $keys := slice }}{{ range $k, $_ := hugo.Data.references }}{{ $keys = $keys | append $k }}{{ end }}
+{{ range sort $keys }}{{ $r := index hugo.Data.references . }}
+  <li id="ref-{{ . }}"><span class="lab">[{{ $r.label }}]</span> {{ $r.authors }}{{ with $r.year }} ({{ . }}){{ end }}. <i>{{ $r.title }}</i>.
+    {{ with $r.venue }}{{ . }}.{{ end }}
+    {{ with $r.url }}<a href="{{ . }}">{{ . }}</a>{{ end }}{{ with $r.note }}<div class="note">{{ . | markdownify }}</div>{{ end }}</li>
+{{ end }}
+</ol></article>
+{{ end }}

@@ -1,0 +1,4 @@
+- {run: "s1 · probe on l8 (masked decoder)", lemma: 0.8729, note: "dev, 26 epochs; earlier Latin split"}
+- {run: "s3 · probe on l12 (masked decoder)", lemma: 0.8657, note: "dev, 26 epochs"}
+- {run: "s5 · T5 decoder, hole-filling-pretrained (joint l8)", lemma: 0.9611, note: "dev, epoch 47/50 — still improving"}
+- {run: "s6 · lemma + POS head on l8 (masked decoder)", lemma: 0.8546, pos: 0.7883, note: "dev; fine-grained tagset (NOM1, VER3…)"}

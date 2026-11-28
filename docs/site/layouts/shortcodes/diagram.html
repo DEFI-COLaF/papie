@@ -1,0 +1,3 @@
+{{- $svg := resources.Get (printf "diagrams/%s.svg" (.Get 0)) -}}
+{{- if not $svg }}{{ errorf "diagram %q not found in assets/diagrams (run tools/make_diagrams.py)" (.Get 0) }}{{ end -}}
+<figure class="dgf">{{ $svg.Content | safeHTML }}{{ with .Get 1 }}<figcaption>{{ . }}</figcaption>{{ end }}</figure>

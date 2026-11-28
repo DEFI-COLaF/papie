@@ -1,0 +1,10 @@
+{{ $cur := . }}
+<a class="{{ if .IsHome }}on{{ end }}" href="{{ "" | relURL }}">Home</a>
+{{ with site.GetPage "/docs" }}
+  <h4>Documentation</h4>
+  {{ range .Pages.ByWeight }}
+    <a class="{{ if eq $cur.RelPermalink .RelPermalink }}on{{ end }}" href="{{ .RelPermalink }}">{{ .Title }}</a>
+    {{ if .IsSection }}{{ range .Pages.ByWeight }}<a class="sub {{ if eq $cur.RelPermalink .RelPermalink }}on{{ end }}" href="{{ .RelPermalink }}">{{ .Title }}</a>{{ end }}{{ end }}
+  {{ end }}
+{{ end }}
+{{ with site.GetPage "/bibliography" }}<h4>Reference</h4><a class="{{ if eq $cur.RelPermalink .RelPermalink }}on{{ end }}" href="{{ .RelPermalink }}">{{ .Title }}</a>{{ end }}

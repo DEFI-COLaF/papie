@@ -1,0 +1,7 @@
+{{- $out := slice -}}
+{{- range .Params -}}
+  {{- $r := index hugo.Data.references . -}}
+  {{- if not $r -}}{{ errorf "cite: unknown reference %q (add it to data/references.yaml) in %s" . $.Page.File.Path }}{{- end -}}
+  {{- $out = $out | append (printf `<a class="cite" href="%s#ref-%s">%s</a>` ("bibliography/" | relURL) . $r.label) -}}
+{{- end -}}
+[{{ delimit $out "; " | safeHTML }}]
