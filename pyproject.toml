@@ -9,7 +9,7 @@ dependencies = [
   # lightning[pytorch-extra] brings in jsonargparse[signatures] used by the CLI
   "lightning[pytorch-extra]>=2.5.0, <2.7.0",
   "torchmetrics>=1.7.0, <2.0.0",
-  "torch>=2.4.0, <2.8.0",
+  "torch>=2.4.0, <3.0.0",
   "pytorch_optimizer>=3.3.4, <4.0.0",
   "tensorboard>=2.19.0, <2.21.0",
   # ByT5 source encoder (piethunder.layers.embedding.ByT5Embedding)
@@ -20,7 +20,7 @@ dependencies = [
   "huggingface_hub>=0.23.0",
   "safetensors>=0.4.0"
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
   {name = "Oriane Nédey", email = "oriane.nedey@inria.fr"},
 ]
@@ -35,7 +35,10 @@ keywords = ["pie", "machine learning", "tagging", "pos", "morphology", "lemmatiz
 classifiers = [
   "Development Status :: 1 - Planning",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Text Processing :: Linguistic",
   "Topic :: Scientific/Engineering :: Artificial Intelligence"
 ]
