@@ -226,7 +226,8 @@ def pack_card(pack, meta, tars):
 
 def verify(packs):
     from papie.hub import from_pretrained
-    manifest = json.loads((REPO / "papie.json").read_text())
+    from papie.hub import _read_manifest
+    manifest = _read_manifest(REPO)   # papie.json, or the pre-rename pie_thunder.json
     bad = []
     for v in manifest["variants"]:
         if packs and v.split("/")[0] not in packs:

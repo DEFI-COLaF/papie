@@ -4,7 +4,7 @@ weight: 4
 ---
 Lemma and POS (Universal Dependencies UPOS) for Ancient and Byzantine Greek, trained on a unified dataset of about one million tokens (LXX, AGDT, Pedalion, UD PROIEL, UD Perseus, Gregori, Gorman, PapyGreek and others) with the lemmas aligned to the LSJ headwords. The recipe is the one used for the other languages: copy decoder, byte input, NFKC, Ranger (lr 1e-3), capitalisation noise and rare-lemma up-sampling.
 
-**How to read the tables.** *Ours* = models trained with papie (one network for lemma and POS). *Theirs* = models published by others, run unchanged. Every table says which test file the numbers come from. Numbers from other people's papers are listed separately and are **not comparable** with ours, because their test sets differ.
+**How to read the tables.** *Ours* = models trained with PaPie 1.x (one network for lemma and POS). *Theirs* = models published by others, run unchanged. Every table says which test file the numbers come from. Numbers from other people's papers are listed separately and are **not comparable** with ours, because their test sets differ.
 
 **Data.** `train` has 1 009 927 tokens and `test` 60 528. The **gold** files (`train-lsj`, `test-lsj`) keep only the sentences whose lemmas are all LSJ headwords: 761 749 training tokens and **43 036 test tokens**. The per-period sets (classical, koine, late antique, Byzantine, papyri, poetry) come in both forms. All the numbers below are single runs.
 
