@@ -8,7 +8,7 @@ from typing import Optional
 
 import lightning as L
 from lightning.pytorch.loggers import TensorBoardLogger
-from torchmetrics.classification import Accuracy
+from torchmetrics.classification import Accuracy, MulticlassF1Score
 
 import torch
 import torch.nn.functional as F
@@ -22,7 +22,7 @@ from piethunder.utils.task import Task
 from piethunder.layers import embedding
 from piethunder.layers.encoder import RNNEncoder
 from piethunder.layers.decoders import (
-    LinearDecoder, AttentionalDecoder, AdvancedAttentionalDecoder,
+    LinearDecoder, CRFDecoder, AttentionalDecoder, AdvancedAttentionalDecoder,
     MaskedCharacterDecoder, LevenshteinDecoder, T5LemmaDecoder)
 from piethunder.callbacks import PieProgressBar
 from piethunder import metrics
@@ -70,6 +70,8 @@ def get_context(outs, wemb, wlen, context_type):
 
 
 class PIEModel(nn.Module):
+    encoder_frozen = False  # set by PieThunder(freeze_encoder=True): no input dropout in front of the encoder
+
     def __init__(
             self,
             label_encoder,
@@ -294,13 +296,19 @@ class PIEModel(nn.Module):
             elif task['level'].lower() == 'token':
                 # linear
                 if task['decoder'].lower() == 'linear':
+                    srcs = list(task.get('inputs_from', ()) or ())
+                    for s in srcs:
+                        if s not in tasks or tasks[s]['level'].lower() != 'token' or s == tname:
+                            raise ValueError(f"task {tname}: inputs_from {s!r} must be another token-level task")
                     decoder = LinearDecoder(
                         label_encoder.tasks[tname],
-                        enc_out_dim
+                        enc_out_dim + (self.embedding.embedding_dim if task.get('with_embedding', False) else 0) + sum(len(label_encoder.tasks[s]) for s in srcs),
+                        hidden_size=task.get('hidden_size', 0),
+                        dropout=task.get('head_dropout', 0.0)
                     )
                 # crf
                 elif task['decoder'].lower() == 'crf':
-                    raise NotImplementedError(f"No CRFDecoder for token-level tasks yet")
+                    decoder = CRFDecoder(label_encoder.tasks[tname], enc_out_dim)
                 else:
                     raise ValueError(
                         "Unknown decoder type {} for token-level task: {}".format(
@@ -387,12 +395,18 @@ class PIEModel(nn.Module):
 
         # Encoder (optional: bypassed when use_sentence_encoder=False -> the
         # per-word embedding is used directly as the single "encoder layer")
-        emb = F.dropout(emb, p=self.dropout, training=self.training)
+        emb_raw = emb
+        # a frozen encoder must see the same inputs in training and evaluation: no functional dropout then
+        if not self.encoder_frozen:
+            emb = F.dropout(emb, p=self.dropout, training=self.training)
         enc_outs = self.encoder(emb, wlen) if self.encoder is not None else [emb]
 
         # Decoder
         for task in target_tasks:
             outs = enc_outs[self.tasks[task]['layer']]
+            if self.tasks[task].get('with_embedding', False):
+                # lower-level, context-free per-word char-BiRNN vector next to the sentence-encoder output
+                outs = torch.cat([outs, emb_raw], dim=-1)
             # outs = F.dropout(outs, p=0, training=self.training)
             decoder = self.decoders[task]
             if self.tasks[task]['level'].lower() == 'char':
@@ -425,6 +439,14 @@ class PIEModel(nn.Module):
                     raise NotImplementedError
             else:  # "token"
                 if isinstance(decoder, LinearDecoder):
+                    srcs = list(self.tasks[task].get('inputs_from', ()) or ())
+                    if srcs:
+                        # other heads' distributions (detached) as extra input features
+                        aux = []
+                        for s in srcs:
+                            s_out = enc_outs[self.tasks[s]['layer']]
+                            aux.append(F.softmax(self.decoders[s](s_out), dim=-1).detach())
+                        outs = torch.cat([outs] + aux, dim=-1)
                     logits[task] = decoder(outs)
                 # elif isinstance(decoder, CRFDecoder):
                 #     raise NotImplementedError
@@ -688,6 +710,21 @@ class PIEModel(nn.Module):
             params_updated = load_pretrained_module_in_block(self.encoder.rnn, "encoder.rnn")
             model_params_loaded.extend([f"encoder.rnn.{p}" for p in params_updated])
 
+        # External candidate features (projections of the Collatinus/dictionary features; block copy). Only when
+        # both models have them with identical shapes (same POS vocabulary / hash size), otherwise they stay fresh.
+        cand = getattr(self.embedding, "candidates", None)
+        if cand is not None and "candidates" not in exclude:
+            cand_sd = get_module_state_dict("embedding.candidates.", state_dict_pretrained)
+            if cand_sd:
+                try:
+                    cand.load_state_dict(cand_sd)
+                    print("Loaded module 'embedding.candidates'")
+                    model_params_loaded.extend([f"embedding.candidates.{p}" for p in cand_sd])
+                except RuntimeError as e:
+                    warnings.warn(f"Candidate features not transferred (shape mismatch): {str(e)[:200]}")
+            else:
+                warnings.warn("The pretrained model has no candidate features; they start fresh (zero projection).")
+
         # Language model heads (label-by-label over the word vocab)
         if "lm" in model_parts_to_load:
             for module_name, module in [("lm_fwd_decoder", self.lm_fwd_decoder),
@@ -718,6 +755,9 @@ class PIEModel(nn.Module):
 
             decoder = self.decoders[tname]
             module_name = tname + "_decoder"
+            if isinstance(decoder, CRFDecoder):
+                warnings.warn(f"Task {tname}: a CRF head is not transferred (label transitions); it starts fresh.")
+                continue
             if isinstance(decoder, LinearDecoder):
                 load_stats = load_state_dict_label_by_label(
                     decoder, module_name, tname,
@@ -779,7 +819,8 @@ class PieThunder(L.LightningModule):
             candidates: Optional[dict] = None,
             init_from: Optional[str] = None,
             init_from_mode: str = "exact",
-            init_from_exclude: Optional[list] = None
+            init_from_exclude: Optional[list] = None,
+            freeze_encoder: bool = False
     ):
         """``init_from``: path of a pie-thunder checkpoint whose weights warm-start this model when
         training begins (``fit`` without ``--ckpt_path``; exact load, so architecture and label
@@ -823,6 +864,7 @@ class PieThunder(L.LightningModule):
         self.metrics = {}
 
         self.accuracy_all = {}
+        self.f1_all = {}
         self.accuracy_known = {}
         self.accuracy_unk = {}
         self.accuracy_amb = {}
@@ -832,6 +874,38 @@ class PieThunder(L.LightningModule):
 
         # Save hyperparameters
         self.save_hyperparameters()
+
+        # Frozen encoder: only the task decoders (heads) are trained
+        self.freeze_encoder = freeze_encoder
+        self.model.encoder_frozen = bool(freeze_encoder)
+        if freeze_encoder:
+            if include_lm:
+                raise ValueError("freeze_encoder is incompatible with include_lm (LM heads need the encoder trained)")
+            if candidates:
+                raise ValueError("freeze_encoder is incompatible with candidate features (their projections live in the embedding)")
+        for m in self._frozen_modules():
+            m.requires_grad_(False)
+
+    def _frozen_modules(self):
+        """Modules kept fixed: with ``freeze_encoder`` the word/char embedding and sentence encoder,
+        plus the decoder of every task flagged ``frozen`` (e.g. a pretrained POS head)."""
+        mods = []
+        if getattr(self, "freeze_encoder", False):
+            mods.append(self.model.embedding)
+            if self.model.encoder is not None:
+                mods.append(self.model.encoder)
+        for name, task in self.tasks.items():
+            if task.get('frozen', False):
+                mods.append(self.model.decoders[name])
+        return mods
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if mode:
+            # frozen encoder stays in eval mode (no dropout), like the frozen ByT5
+            for m in self._frozen_modules():
+                m.eval()
+        return self
 
     def _configure_metrics(self):
         if self.include_lm:
@@ -848,6 +922,10 @@ class PieThunder(L.LightningModule):
             self.accuracy_amb[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
             if task['level'].lower() == 'char':
                 self.accuracy_unk_targets[task_name] = Accuracy(task="multiclass", num_classes=num_classes)
+            else:
+                # macro F1 over the task's classes (absent classes are ignored by torchmetrics), logged as
+                # <prefix>_<task>_f1_all next to <prefix>_<task>_accuracy_all
+                self.f1_all[task_name] = MulticlassF1Score(num_classes=num_classes, average="macro")
 
         self.metrics = {
             "accuracy": {
@@ -856,7 +934,8 @@ class PieThunder(L.LightningModule):
                 "unknown": self.accuracy_unk,
                 "ambiguous": self.accuracy_amb,
                 "unknown_targets": self.accuracy_unk_targets
-            }
+            },
+            "f1": {"all": self.f1_all}
         }
 
         # Char-level (lemma) accuracy is a word-level exact-match metric computed
@@ -998,7 +1077,8 @@ class PieThunder(L.LightningModule):
         del optimizer_config_copy["name"]
         # optional linear warmup (not an optimizer kwarg): applied in on_before_optimizer_step
         self.warmup_steps = int(optimizer_config_copy.pop("warmup_steps", 0))
-        optimizer = optimizer_class(self.parameters(), **optimizer_config_copy)
+        optimizer = optimizer_class(
+            [p for p in self.parameters() if p.requires_grad], **optimizer_config_copy)
         return_dict["optimizer"] = optimizer
 
         # Instantiate LR scheduler
@@ -1088,6 +1168,8 @@ class PieThunder(L.LightningModule):
             # all
             assert len(preds[task]) == len(trues_encoded)
             self.accuracy_all[task](preds[task], trues_encoded)
+            if task in self.f1_all:
+                self.f1_all[task](preds[task], trues_encoded)
             # subsets
             if task in self.accuracy_unk:
                 # Split preds and trues into known/unk/amb/unk_trg

@@ -16,12 +16,18 @@ class LinearDecoder(nn.Module):
     ===========
     label_encoder : LabelEncoder
     in_features : int, input dimension
+    hidden_size : int, if >0 a hidden layer (Linear -> GELU -> Dropout) precedes the
+        output projection (a 2-layer head). The output layer stays ``self.decoder`` so
+        label-wise weight transfer keeps working.
+    dropout : float, dropout inside the hidden layer
     """
     def __init__(
             self,
             label_encoder,
             in_features,
-            loss_ignore_index=None
+            loss_ignore_index=None,
+            hidden_size=0,
+            dropout=0.0
     ):
         super().__init__()
 
@@ -33,7 +39,14 @@ class LinearDecoder(nn.Module):
         self.register_buffer('nll_weight', nll_weight)
 
         # build and initialize decoder
-        self.decoder = nn.Linear(in_features, len(label_encoder))
+        self.hidden = None
+        out_in = in_features
+        if hidden_size and hidden_size > 0:
+            self.hidden = nn.Sequential(
+                nn.Linear(in_features, hidden_size), nn.GELU(), nn.Dropout(dropout))
+            initialization.init_linear(self.hidden[0])
+            out_in = hidden_size
+        self.decoder = nn.Linear(out_in, len(label_encoder))
         initialization.init_linear(self.decoder)
 
         # set loss indexes to ignore
@@ -43,6 +56,8 @@ class LinearDecoder(nn.Module):
             self.loss_ignore_index = self.label_encoder.get_pad()
 
     def forward(self, enc_outs):
+        if self.hidden is not None:
+            enc_outs = self.hidden(enc_outs)
         return self.decoder(enc_outs)
 
     def loss(self, logits, targets):

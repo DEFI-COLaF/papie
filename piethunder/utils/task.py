@@ -70,6 +70,18 @@ class Task:
     scheduled_sampling_start: float = 0.0
     scheduled_sampling_end: Optional[float] = None
     scheduled_sampling_max_epochs: Optional[int] = None
+    # LinearDecoder (token-level) head: hidden_size>0 inserts one hidden layer
+    # (Linear -> GELU -> Dropout) before the output projection (a 2-layer head).
+    hidden_size: int = 0
+    head_dropout: float = 0.0
+    # token-level linear heads: names of OTHER token tasks whose (detached) softmax distribution is
+    # concatenated to this head's input, e.g. Case with inputs_from: [pos]. Needs those heads in `tasks`.
+    inputs_from: tuple = ()
+    # token-level linear heads: also feed the context-free per-word char-BiRNN vector (the embedding, i.e. the
+    # layer below the sentence encoder) next to the sentence-encoder output
+    with_embedding: bool = False
+    # keep this task's decoder frozen (and in eval mode): e.g. a POS head warm-started from a joint model
+    frozen: bool = False
     # patience: int = None
     # threshold: float = None
     # evaluation: str = "accuracy"

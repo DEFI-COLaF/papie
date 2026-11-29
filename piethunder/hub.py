@@ -399,6 +399,64 @@ def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optio
     return tagger
 
 
+# --------------------------------------------------------------------------------------------- packs
+class PackAnnotator:
+    """All the networks of one *pack* (one single-task model per task, as the legacy PaPie / pie-extended models are) behind
+    the ``Annotator`` interface: every network tags the sentences and the labels are merged token by token.
+
+    ``annotate`` returns the same structure as ``Annotator.annotate``; a task name that two networks share is kept
+    apart as ``"<variant>:<task>"``. Each network keeps its own tokenised inputs, so cost grows with the number of networks."""
+
+    def __init__(self, annotators):
+        self.annotators = dict(annotators)          # variant name -> Annotator
+        self.tasks = [t for a in self.annotators.values() for t in a.tasks]
+
+    def quantize(self):
+        for a in self.annotators.values():
+            a.quantize()
+        return self
+
+    def annotate(self, sentences, **kw):
+        outs = {v: a.annotate(sentences, **kw) for v, a in self.annotators.items()}
+        merged = []
+        for si, sent in enumerate(sentences):
+            row = []
+            for j, tok in enumerate(sent):
+                d = {"token": tok}
+                for v, rows in outs.items():
+                    for k, val in rows[si][j].items():
+                        if k != "token":
+                            d[k if k not in d else f"{v}:{k}"] = val
+                row.append(d)
+            merged.append(row)
+        return merged
+
+
+def from_pretrained_pack(repo_or_path, pack: str, revision: Optional[str] = None, cache_dir=None, token=None,
+                         device="cpu") -> PackAnnotator:
+    """Load every network of ``pack`` (the variants named ``"<pack>/<model>"``) from a local folder or a Hub repository
+    and return them as one tagger."""
+    if Path(repo_or_path).is_dir():
+        root = Path(repo_or_path)
+    else:
+        from huggingface_hub import snapshot_download
+        root = Path(snapshot_download(repo_id=str(repo_or_path), revision=revision, cache_dir=cache_dir, token=token,
+                                      allow_patterns=[f"{pack}/*/{f}" for f in (CONFIG, LABELS, WEIGHTS)] + [MANIFEST]))
+    m = _read_manifest(root)
+    if m is None:
+        raise ValueError(f"{repo_or_path} has no manifest; packs are variants named '<pack>/<model>'")
+    names = [v for v in m["variants"] if v.split("/")[0] == pack]
+    if not names:
+        packs = sorted({v.split("/")[0] for v in m["variants"] if "/" in v})
+        raise ValueError(f"no pack {pack!r}; available packs: {packs}")
+    loaded = {}
+    for v in names:
+        a = load_model(root / m["variants"][v]["path"], device)
+        a.variant = v
+        loaded[v] = a
+    return PackAnnotator(loaded)
+
+
 # --------------------------------------------------------------------------------------------- push
 def push_to_hub(folder, repo_id, *, private=None, token=None, commit_message="Add pie-thunder model",
                 revision=None, create_pr=False):

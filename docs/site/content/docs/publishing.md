@@ -76,6 +76,17 @@ A model trained with Collatinus candidate features can be exported: the publishe
 
 Each published variant was pulled back from the Hub and compared with its checkpoint: no differing prediction on 6 713 test tokens (Latin), 7 593 (Old French) and 5 858 (Middle French) and 4 024 (Greek, both variants). Anonymous pulls of the public repositories work without a token. A push never changes an existing repository's visibility unless `--public` or `--private` is given; new repositories start private.
 
+## Porting legacy PaPie models (`scripts/legacy/`)
+`scripts/legacy/port_legacy.py` ports every PaPie model of a `pie-extended` checkout into **one** Hub repository (one variant `<pack>/<model>` per model), converting with `piethunder.scripts.convert_papie` (single and CRF token heads, attentional lemma decoders; models with custom character-embedding cells are listed in `NOT_CONVERTED.md`, not converted).
+
+```bash
+python scripts/legacy/port_legacy.py build  [--packs freem occ_cont ...]   # download -> convert -> export, resumable
+python scripts/legacy/port_legacy.py verify [--packs ...]                  # load every variant and annotate
+python scripts/legacy/port_legacy.py finish                                # repo card, LICENSES.md, NOT_CONVERTED.md
+```
+
+The output folder (default `~/dev/hf-models/pie-thunder-legacy-papie-model`) is plain files; push it with `push-model` (private by default). Traceability is written alongside: `<pack>/SOURCE.json` (every upstream file with url, sha256, size), `<model>/PROVENANCE.json`, `PROVENANCE.md`, and `CITATIONS.bib` (`scripts/legacy/provenance.py`, `scripts/legacy/citations.py`). The original licence of each pack is copied as `LICENSE`; when upstream states none, `LICENSE_NOT_STATED.md` is written and **no licence is invented**: keep such a repository private until the licences are settled. Packs with native pie-thunder models (Latin LASLA, Old/Middle French, Greek) are excluded. A converted model is loaded with `from_pretrained_pack(repo, pack)`, which merges the single-task networks of a pack into one `PackAnnotator`.
+
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.
 - **Push private first**, check the card, then make the repository public.

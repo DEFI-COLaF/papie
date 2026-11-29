@@ -148,15 +148,15 @@ def convert_model_config(params):
 def convert_tasks(tasks):
     """PaPie task dicts -> list of pie-thunder Task kwargs dicts.
 
-    Rejects char-level non-attentional and any crf decoder (unported).
+    Rejects char-level non-attentional decoders; token-level crf is supported (CRFDecoder).
     """
     out = []
     for t in tasks:
         level = str(t.get('level', 'token')).lower()
         decoder = str(t.get('decoder', 'linear')).lower()
-        if decoder == 'crf':
+        if decoder == 'crf' and level != 'token':
             raise ValueError(
-                "pie-thunder has no CRFDecoder (task {!r})".format(t.get('name')))
+                "pie-thunder's CRFDecoder is token-level only (task {!r})".format(t.get('name')))
         if level == 'char' and decoder != 'attentional':
             raise ValueError(
                 "pie-thunder only supports attentional char-level decoders "
@@ -196,6 +196,9 @@ def remap_state_dict(sd):
             rest = k[len('cemb.'):]
             inner['cemb.' + rest] = v
             inner['embedding.cemb_rnn.' + rest] = v
+        elif '_decoder.projection.' in k:
+            # PaPie CRFDecoder's emission layer is called `projection`; pie-thunder's CRFDecoder reuses LinearDecoder.decoder
+            inner[k.replace('_decoder.projection.', '_decoder.decoder.')] = v
         else:
             inner[k] = v
     return inner
@@ -274,7 +277,8 @@ def convert(tar_path, out_dir):
     }
     torch.save(ckpt, ckpt_path)
     # round-trip
-    PieThunder.load_from_checkpoint(ckpt_path, map_location='cpu')
+    # the file was written a moment ago by this very script, so a full unpickle is safe
+    PieThunder.load_from_checkpoint(ckpt_path, map_location='cpu', weights_only=False)
     print("[ok] wrote and round-tripped", ckpt_path)
 
 
