@@ -1,0 +1,202 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+
+\newcommand{\src}{\mathrm{src}}
+\newcommand{\tgt}{\mathrm{tgt}}
+\newcommand{\bos}{\langle\textsc{bos}\rangle}
+\newcommand{\eos}{\langle\textsc{eos}\rangle}
+\newcommand{\pad}{\langle\textsc{pad}\rangle}
+\newcommand{\msk}{\langle\textsc{mask}\rangle}
+\newcommand{\sigm}{\sigma}
+
+\title{A Non-Autoregressive Masked Character Decoder for Lemmatization}
+\author{pie-thunder \\ \texttt{piethunder/layers/decoders/masked.py}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We describe \texttt{MaskedCharacterDecoder}, a non-autoregressive (NAR),
+Mask-Predict-style character decoder for lemmatization. In contrast to the
+autoregressive attentional decoder, which emits one character per step
+conditioned on its own previous outputs, this decoder predicts every character
+of a lemma in parallel and refines uncertain positions over a few rounds
+(Ghazvininejad et al., 2019). The central design choice is how \emph{termination}
+is handled: a source-conditioned \emph{length head} predicts the target length,
+the output slate is sized to exactly that length at inference, and positions past
+it are frozen and never decoded. This replaces an earlier design that started
+from a fixed-width fully-masked slate and relied on the model spontaneously
+emitting $\eos$, which failed to converge (non-terminating, repeated-character
+``garbage tails'').
+\end{abstract}
+
+\section{Setup and notation}
+
+For one input word let $\bm{x}=(x_1,\dots,x_{m})$ be its surface characters,
+encoded by the shared character BiRNN encoder into per-character states
+\[
+\bm{H}\;=\;(\bm{h}_1,\dots,\bm{h}_{m})\;\in\;\mathbb{R}^{m\times d_h},
+\qquad d_h=\texttt{hidden\_size},
+\]
+where $m=\texttt{src\_lengths}$. Optionally a context vector
+$\bm{c}\in\mathbb{R}^{d_c}$ (word- or sentence-level, $d_c=\texttt{context\_dim}$)
+is available. The decoder produces a fixed-width slate of $L=\texttt{max\_lemma\_len}$
+output slots over the task vocabulary $\mathcal{V}$, which contains the special
+symbols $\bos,\eos,\pad,\msk$. The gold lemma (including $\bos/\eos$) has length
+$\ell=\texttt{tgt\_length}$.
+
+\section{Slot representation}
+
+Each output slot $i\in\{0,\dots,L-1\}$ is given an input token $t_i\in\mathcal{V}$
+(the gold character during training, $\msk$ or a previous round's prediction at
+inference). Its representation before the transformer is
+\begin{equation}
+\bm{s}_i \;=\; E(t_i)\;+\;P(i)\;+\;\underbrace{\sigm(g)\,W_{\src}\,\tilde{\bm{h}}_i}_{\text{source-copy prior}}\;+\;\underbrace{W_c\,\bm{c}}_{\text{if }d_c>0},
+\label{eq:slot}
+\end{equation}
+where $E$ is the character embedding, $P$ a learned positional embedding, and the
+\emph{source-copy term} index-aligns slot $i$ to source character $i$:
+\begin{equation}
+\tilde{\bm{h}}_i \;=\;
+\begin{cases}
+\bm{h}_i & i < m,\\
+\bm{0} & i \ge m,
+\end{cases}
+\qquad g\in\mathbb{R}\ \text{learnable (\texttt{source\_gate})},\ \ \sigm(g)\big|_{g=0}=\tfrac12.
+\end{equation}
+The gate $\sigm(g)$ lets the model dial the ``copy by default'' prior up or down;
+initializing $g=0$ (rather than a strongly negative value) keeps this monotonic
+alignment prior active from the start, so the model need not rediscover the
+source$\leftrightarrow$lemma alignment from cross-attention alone. This prior is
+what makes spelling-normalization-style lemmatization sample-efficient, while the
+transformer remains free to override it for suppletive forms
+(e.g.\ \emph{tibi}$\to$\emph{tu}, \emph{di}$\to$\emph{deus}).
+
+\section{Decoder network}
+
+The slate $\bm{S}=(\bm{s}_0,\dots,\bm{s}_{L-1})$ is projected to $d_h$ and passed
+through a stock pre-norm transformer decoder ($\texttt{norm\_first}=\text{True}$):
+self-attention \emph{among all slots} (no causal mask --- every slot attends to
+every other) and cross-attention over the source states $\bm{H}$,
+\begin{equation}
+\bm{Z} \;=\; \mathrm{TransformerDecoder}\!\big(\mathrm{proj}_{\mathrm{in}}(\bm{S}),\ \bm{H};\
+\bm{M}_{\tgt},\ \bm{M}_{\src}\big),
+\qquad
+\bm{o}_i \;=\; W_o\,\bm{z}_i \in \mathbb{R}^{|\mathcal{V}|}.
+\end{equation}
+The key-padding masks $\bm{M}_{\tgt}$ (over slots) and $\bm{M}_{\src}$ (over source
+characters) suppress attention to padded positions; at inference $\bm{M}_{\tgt}$
+is derived from the \emph{predicted} length so the frozen tail is invisible to
+self-attention.
+
+\section{Length head and termination}
+
+A source-conditioned length head predicts the target length as a bounded
+\emph{offset} from the source length, which is far more sample-efficient than
+predicting absolute length (lemma length tracks surface length closely). Pool the
+source states into a per-word summary (masked mean over the $m$ valid positions,
+concatenated with context if present),
+\begin{equation}
+\bm{u} \;=\; \Big[\ \tfrac{1}{m}\!\sum_{j=1}^{m}\bm{h}_j\ \,\Big\|\ \bm{c}\ \Big]
+\;\in\;\mathbb{R}^{d_h+d_c},
+\qquad
+\bm{q} \;=\; \mathrm{MLP}(\bm{u}) \;\in\;\mathbb{R}^{2\Delta+1},
+\end{equation}
+where $\Delta=\texttt{max\_off}$ and $\bm{q}$ are logits over offset classes
+$\{-\Delta,\dots,+\Delta\}$. The target class is the clamped offset
+\begin{equation}
+\delta^\star \;=\; \mathrm{clamp}(\ell - m,\, -\Delta,\, +\Delta),
+\qquad
+\mathcal{L}_{\mathrm{len}} \;=\; \mathrm{CE}\big(\bm{q},\ \delta^\star+\Delta\big).
+\end{equation}
+At inference the predicted length sizes the slate:
+\begin{equation}
+\hat{\delta} \;=\; \arg\max_k q_k - \Delta,
+\qquad
+\hat{\ell} \;=\; \mathrm{clamp}(m + \hat{\delta},\ 1,\ L).
+\end{equation}
+Slots $i<\hat\ell$ are ``valid'' (decoded); slots $i\ge\hat\ell$ are frozen to
+$\pad$ and never refined. Termination is thus driven by $\hat\ell$, not by hoping
+$\eos$ appears at the right slot.
+
+\section{Training: masked-language-model objective}
+
+Training mimics the inference state by masking part (or all) of the gold slate.
+Let $\bm{y}=(y_0,\dots,y_{L-1})$ be the gold slate (padded/truncated to $L$) and
+$\mathcal{M}\subseteq\{0,\dots,L-1\}$ the masked positions. With probability
+$p_{\mathrm{full}}$ (per word) the \emph{entire} slate is masked
+(``full-mask'' draw, matching inference); otherwise each valid position is masked
+i.i.d.\ with probability $\texttt{mask\_ratio}$. The input is
+$t_i = \msk$ for $i\in\mathcal{M}$, else $t_i=y_i$, and the loss is a
+cross-entropy over \emph{only} the masked positions:
+\begin{equation}
+\mathcal{L}_{\mathrm{tok}}^{(\mathcal{S})}
+\;=\;
+\frac{1}{|\mathcal{M}_{\mathcal{S}}|}\sum_{i\in\mathcal{M}_{\mathcal{S}}}
+\mathrm{CE}_{w,\,\mathrm{ls}}\big(\bm{o}_i,\ y_i\big),
+\end{equation}
+gathered explicitly over the masked slots of a subset $\mathcal{S}$ of words. Two
+properties matter:
+\begin{itemize}
+  \item \textbf{Pad/eos slots are supervised.} Because masked positions can fall
+  on the $\eos$ or the $\pad$ tail, the model is taught to terminate. The class
+  weight $w$ down-weights $\pad$ (weight $\texttt{pad\_loss\_weight}\approx 0.1$,
+  not $0$): zeroing it removes \emph{all} termination gradient, while a full
+  weight lets the long pad tail of short words dominate and collapse the model to
+  predicting $\pad$ everywhere. Label smoothing $\mathrm{ls}=\texttt{label\_smoothing}$.
+  \item \textbf{Only masked slots contribute.} Unmasked slots are never trained
+  toward $\pad$, avoiding the earlier bug where ``unmasked'' was conflated with
+  ``pad target.''
+\end{itemize}
+The full objective weights the inference-matching full-mask regime more heavily
+and adds the length term:
+\begin{equation}
+\mathcal{L} \;=\;
+0.7\,\mathcal{L}_{\mathrm{tok}}^{(\text{full})}
+\;+\;
+0.3\,\mathcal{L}_{\mathrm{tok}}^{(\text{partial})}
+\;+\;
+\lambda_{\mathrm{len}}\,\mathcal{L}_{\mathrm{len}}.
+\end{equation}
+
+\section{Curriculum}
+
+Two schedules are ramped linearly in training progress
+$\rho = \texttt{epoch}/(\texttt{max\_epochs}-1)\in[0,1]$
+(via \texttt{PieThunder.on\_train\_epoch\_start} $\to$ \texttt{update\_curriculum}):
+\begin{align}
+p_{\mathrm{full}}(\rho) &= p^{\,0}_{\mathrm{full}} + \big(p^{\,1}_{\mathrm{full}} - p^{\,0}_{\mathrm{full}}\big)\,\rho
+&&\text{(low $\to$ high: ease into the all-masked regime),}\\
+\lambda_{\mathrm{len}}(\rho) &= \lambda^{0}_{\mathrm{len}} + \big(\lambda^{1}_{\mathrm{len}} - \lambda^{0}_{\mathrm{len}}\big)\,\rho
+&&\text{(high $\to$ low: learn termination first, then settle).}
+\end{align}
+
+\section{Inference: Mask-Predict decoding}
+
+Given $\bm{H}$ and source length $m$:
+\begin{enumerate}
+  \item Predict $\hat\ell$ from the length head; allocate $\hat\ell$ slots as
+  $\msk$ and freeze slots $\ge\hat\ell$ to $\pad$ (fixing $\bm{M}_{\tgt}$).
+  \item For $\texttt{n\_refinement\_steps}$ rounds $s=0,1,\dots$:
+  \begin{enumerate}
+    \item Decode all slots in parallel; for masked slots take
+    $\hat{t}_i = \arg\max_v \mathrm{logsoftmax}(\bm{o}_i)_v$ with confidence
+    $c_i = \max_v \mathrm{logsoftmax}(\bm{o}_i)_v$.
+    \item Between rounds, re-mask the
+    $\big\lfloor \hat\ell\cdot(1-\tfrac{s+1}{S})\big\rceil$ lowest-confidence
+    \emph{valid} slots (linear Mask-Predict schedule, $S=\texttt{n\_refinement\_steps}$);
+    the frozen tail is never re-masked.
+  \end{enumerate}
+  \item Emit characters $t_0,\dots,t_{\hat\ell-1}$ (stripping $\bos$, stopping at
+  $\hat\ell$); the per-word score is the mean confidence over decoded slots.
+\end{enumerate}
+Because all slots are decoded simultaneously, the cost is $O(S)$ transformer
+passes regardless of lemma length --- the speed advantage over the
+autoregressive decoder's $O(\ell)$ steps --- while the length head supplies the
+reliable termination signal the earlier fully-masked design lacked.
+
+\end{document}

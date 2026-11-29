@@ -99,3 +99,19 @@ Exporting the best Latin checkpoint and loading the folder gave **identical lemm
 
 ## Not supported yet
 Models that use a frozen external encoder (`byt5`, `soter`: the encoder weights are not in the checkpoint) and candidate sources that are local files (dictionaries) cannot be exported; the command stops with an explanation.
+
+## Combining models and switching heads off
+```python
+from papie.hub import from_pretrained, combine, from_pretrained_pack
+
+tagger = from_pretrained("biblissima-textes/pie-thunder-latin", variant="morph", disable=["Dis", "Person"])  # heads off: not run, not returned
+tagger = from_pretrained("biblissima-textes/pie-thunder-latin", variant="morph", tasks=["lemma", "Case"])    # or keep only these
+tagger.enable_all()
+
+# lemma from one model, POS from another, one record per token
+tagger = combine({"lat": ("biblissima-textes/pie-thunder-latin", "morph"),
+                  "pos": {"model": "my-org/another-pos-model", "tasks": ["pos"]}}, conflict="first")
+tagger.disable("Case")                                   # works on a combination too
+combine({"hy": {"model": "biblissima-textes/pie-thunder-legacy-papie-model", "pack": "hy_hye", "disable": ["abbr"]}})
+```
+A source is a loaded annotator, a repo id or folder, a `(repo, variant)` pair or a dict (`model`, `variant`, `revision`, `pack`, `tasks`, `disable`). When two models predict the same head, `conflict` decides: `"error"` (the default of `combine`), `"first"`, `"last"`, or `"prefix"` (the later one is returned as `<name>:<head>`; the default for a legacy pack). A model whose heads are all off is not run; every model reads the raw tokens itself, so the cost adds up per active model. A head that feeds another through `inputs_from` is still computed inside it when it is switched off. On the command line, `papie annotate --model ... --tasks lemma pos` and `--disable Case` do the same for one model.

@@ -203,6 +203,8 @@ def annotate(argv=None):
     ap.add_argument("--model", help="alternative to -c/--ckpt: an exported model folder or a Hub repo id")
     ap.add_argument("--revision", default=None, help="Hub revision (commit sha) for --model")
     ap.add_argument("--variant", default=None, help="variant of a multi-variant repository (default: its default)")
+    ap.add_argument("--tasks", nargs="+", default=None, help="--model only: keep only these heads")
+    ap.add_argument("--disable", nargs="+", default=None, help="--model only: switch these heads off")
     ap.add_argument("--input", required=True, help="raw text or a TSV with tokens in column 0")
     ap.add_argument("--output", required=True)
     ap.add_argument("--max-sent-len", type=int, default=35, help="longer sentences are split")
@@ -216,7 +218,8 @@ def annotate(argv=None):
     import torch
     if a.model:                       # exported / Hub model: no config needed
         from papie.hub import from_pretrained
-        tagger = from_pretrained(a.model, variant=a.variant, revision=a.revision, device=a.device)
+        tagger = from_pretrained(a.model, variant=a.variant, revision=a.revision, device=a.device,
+                                 tasks=a.tasks, disable=a.disable)
         sents = [s[i:i + a.max_sent_len] for s in read_raw(a.input) for i in range(0, len(s), a.max_sent_len)]
         if a.quantize:
             tagger.quantize()

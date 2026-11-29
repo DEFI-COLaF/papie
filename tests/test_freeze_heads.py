@@ -197,3 +197,56 @@ def test_pack_annotator_merges_single_task_networks(tmp_path):
     assert set(out[0][0]) == {"token", "pos", "Case"} and out[0][0]["token"] == "cano"
     with pytest.raises(ValueError):
         from_pretrained_pack(str(tmp_path), "nope")
+
+
+def _export_single(root, sub, name, labels):
+    from papie.hub import export_model, update_manifest
+    tasks = [Task(name=name, level="token", decoder="linear")]
+    mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
+    mle.fit([(["cano", "arma", "viri"], {name: labels})])
+    m = PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
+              model_config=dict(MODEL_CFG),
+              task_scheduler_config={"monitor": "loss", "factor": 1.0, "patience": 1000, "threshold": 0.0, "min_weight": 1.0},
+              optimizer_config={"name": "Adam", "lr": 1e-2},
+              lr_scheduler_config={"name": "ReduceLROnPlateau", "monitor": "loss", "mode": "min"})
+    export_model(m, root / sub, name=sub)
+    update_manifest(root, sub)
+
+
+def test_combine_models_and_disable_heads(tmp_path):
+    from papie.hub import combine, from_pretrained
+    _export_single(tmp_path, "a", "pos", ["A", "B", "A"])
+    _export_single(tmp_path, "b", "pos", ["X", "Y", "X"])        # same head name as in "a"
+    _export_single(tmp_path, "c", "Case", ["N", "A", "N"])
+    sents = [["cano", "arma"], ["viri"]]
+    # one model, head switched off
+    one = from_pretrained(str(tmp_path), variant="a", disable=None)
+    assert one.tasks == ["pos"]
+    with pytest.raises(ValueError):
+        one.disable("pos")                                         # cannot disable every head
+    with pytest.raises(ValueError):
+        one.disable("nope")
+    # two different heads, two repos
+    t = combine({"a": (str(tmp_path), "a"), "c": (str(tmp_path), "c")})
+    out = t.annotate(sents)
+    assert set(out[0][0]) == {"token", "pos", "Case"} and [len(r) for r in out] == [2, 1]
+    t.disable("Case")
+    assert set(t.annotate(sents)[0][0]) == {"token", "pos"}
+    t.enable_all().only("Case")
+    assert set(t.annotate(sents)[0][0]) == {"token", "Case"}
+    # conflicts
+    with pytest.raises(ValueError):
+        combine({"a": (str(tmp_path), "a"), "b": (str(tmp_path), "b")})
+    first = combine({"a": (str(tmp_path), "a"), "b": (str(tmp_path), "b")}, conflict="first")
+    last = combine({"a": (str(tmp_path), "a"), "b": (str(tmp_path), "b")}, conflict="last")
+    pref = combine({"a": (str(tmp_path), "a"), "b": (str(tmp_path), "b")}, conflict="prefix")
+    assert first.tasks == ["pos"] and last.tasks == ["pos"] and pref.tasks == ["pos", "b:pos"]
+    pa, pb = (from_pretrained(str(tmp_path), variant=v).annotate(sents) for v in "ab")
+    assert [w["pos"] for w in first.annotate(sents)[0]] == [w["pos"] for w in pa[0]]
+    assert [w["pos"] for w in last.annotate(sents)[0]] == [w["pos"] for w in pb[0]]
+    assert [w["b:pos"] for w in pref.annotate(sents)[0]] == [w["pos"] for w in pb[0]]
+    # per-source restriction and a model with no active head is not run
+    r = combine({"a": {"model": str(tmp_path), "variant": "a", "disable": None}, "c": {"model": str(tmp_path), "variant": "c", "tasks": ["Case"]}})
+    assert r.tasks == ["pos", "Case"]
+    r.disable("pos")
+    assert [list(w) for w in r.annotate(sents)[0]] == [["token", "Case"]] * 2

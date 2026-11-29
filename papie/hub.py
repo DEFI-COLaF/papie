@@ -235,6 +235,12 @@ def available_variants(repo_or_path, revision=None, token=None):
 
 
 # --------------------------------------------------------------------------------------------- load
+def _check_tasks(names, available, where):
+    unknown = [t for t in names if t not in available]
+    if unknown:
+        raise ValueError(f"{where} has no head {unknown}; available: {list(available)}")
+
+
 class Annotator:
     """A loaded model that tags tokenised sentences."""
 
@@ -246,7 +252,28 @@ class Annotator:
         self.variant = None
         self.folder = None          # the exported folder it was loaded from (needed by ``workers > 1``)
         self.quantized = False
-        self.tasks = [t for t in model.tasks if t != "lm"]
+        self.all_tasks = [t for t in model.tasks if t != "lm"]
+        self.tasks = list(self.all_tasks)           # the heads that run and appear in the output
+
+    def only(self, *tasks):
+        """Keep only these heads (a head that is not run costs nothing; one that feeds another via ``inputs_from`` is
+        still computed inside it). Returns ``self``."""
+        _check_tasks(tasks, self.all_tasks, self.variant or "model")
+        self.tasks = [t for t in self.all_tasks if t in tasks]
+        return self
+
+    def disable(self, *tasks):
+        """Switch these heads off (they are neither run nor returned). Returns ``self``; ``enable_all()`` undoes it."""
+        _check_tasks(tasks, self.all_tasks, self.variant or "model")
+        keep = [t for t in self.tasks if t not in tasks]
+        if not keep:
+            raise ValueError("cannot disable every head")
+        self.tasks = keep
+        return self
+
+    def enable_all(self):
+        self.tasks = list(self.all_tasks)
+        return self
 
     def quantize(self):
         """INT8 dynamic quantization (CPU only; about 1.5x faster, accuracy unchanged in our tests)."""
@@ -318,7 +345,7 @@ class Annotator:
         shards = [order[i:i + shard_size] for i in range(0, len(order), shard_size)]
         result = [None] * len(sentences)
         with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), initializer=_worker_init,
-                                    initargs=(str(self.folder), self.quantized)) as pool:
+                                    initargs=(str(self.folder), self.quantized, list(self.tasks))) as pool:
             jobs = [([list(sentences[i]) for i in shard], batch_size) for shard in shards]
             for shard, rows in zip(shards, pool.map(_worker_run, *zip(*jobs))):
                 for i, row in zip(shard, rows):
@@ -329,11 +356,13 @@ class Annotator:
 _WORKER = None
 
 
-def _worker_init(folder, quantized):
+def _worker_init(folder, quantized, tasks=None):
     """Per-process setup: one thread, the model loaded once."""
     global _WORKER
     torch.set_num_threads(1)
     _WORKER = load_model(folder)
+    if tasks:
+        _WORKER.only(*tasks)
     if quantized:
         _WORKER.quantize()
 
@@ -372,6 +401,22 @@ def load_model(path, device="cpu") -> Annotator:
 
 
 def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optional[str] = None, cache_dir=None,
+                    token=None, device="cpu", tasks=None, disable=None) -> Annotator:
+    """Load a model from a local folder or a Hugging Face repo id.
+
+    A repository may hold several ``variants`` (see ``available_variants``); ``variant`` picks one, the default is used
+    otherwise. Pin ``revision`` (a commit sha) for reproducibility. Only the model files of the chosen variant are
+    downloaded. ``tasks`` keeps only those heads, ``disable`` switches heads off (see ``Annotator.only`` /
+    ``Annotator.disable``)."""
+    tagger = _from_pretrained(repo_or_path, variant, revision, cache_dir, token, device)
+    if tasks:
+        tagger.only(*tasks)
+    if disable:
+        tagger.disable(*disable)
+    return tagger
+
+
+def _from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optional[str] = None, cache_dir=None,
                     token=None, device="cpu") -> Annotator:
     """Load a model from a local folder or a Hugging Face repo id.
 
@@ -407,17 +452,64 @@ def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optio
     return tagger
 
 
-# --------------------------------------------------------------------------------------------- packs
-class PackAnnotator:
-    """All the networks of one *pack* (one single-task model per task, as the legacy PaPie / pie-extended models are) behind
-    the ``Annotator`` interface: every network tags the sentences and the labels are merged token by token.
+# --------------------------------------------------------------------------------------------- combining models
+class CombinedAnnotator:
+    """Several models behind the ``Annotator`` interface: each one tags the sentences and the labels are merged token by
+    token into one record. Use it to put a lemmatizer from one model next to the POS of another, or to run all the
+    single-task networks of a legacy PaPie pack.
 
-    ``annotate`` returns the same structure as ``Annotator.annotate``; a task name that two networks share is kept
-    apart as ``"<variant>:<task>"``. Each network keeps its own tokenised inputs, so cost grows with the number of networks."""
+    ``conflict`` says what happens when two models predict the same head: ``"prefix"`` (the later one is kept apart as
+    ``"<name>:<head>"``), ``"first"`` / ``"last"`` (that model wins), ``"error"``. Heads can be switched off
+    (``disable``) or restricted (``only``) by their output name; a model whose heads are all off is not run. Each model
+    reads the raw tokens itself, so cost grows with the number of models that still have an active head."""
 
-    def __init__(self, annotators):
-        self.annotators = dict(annotators)          # variant name -> Annotator
-        self.tasks = [t for a in self.annotators.values() for t in a.tasks]
+    def __init__(self, annotators, conflict="prefix"):
+        if conflict not in ("prefix", "first", "last", "error"):
+            raise ValueError(f"conflict must be prefix, first, last or error, not {conflict!r}")
+        self.annotators = dict(annotators)          # name -> Annotator
+        self.conflict = conflict
+        self._off = set()
+        self._only = None
+        self._plan = self._build_plan()
+
+    def _build_plan(self):
+        plan, owner = {}, {}                        # output name -> (model name, head)
+        for v, a in self.annotators.items():
+            for t in a.tasks:
+                out = t
+                if out in plan:
+                    if self.conflict == "error":
+                        raise ValueError(f"head {t!r} is predicted by both {owner[out]!r} and {v!r}; set conflict=")
+                    if self.conflict == "first":
+                        continue
+                    if self.conflict == "prefix":
+                        out = f"{v}:{t}"
+                plan[out], owner[out] = (v, t), v
+        return plan
+
+    @property
+    def tasks(self):
+        return [o for o in self._plan if o not in self._off and (self._only is None or o in self._only)]
+
+    @tasks.setter
+    def tasks(self, names):                         # lets a combination be nested inside another one
+        self._only = set(names)
+
+    def only(self, *names):
+        _check_tasks(names, list(self._plan), "the combination")
+        self._only = set(names)
+        return self
+
+    def disable(self, *names):
+        _check_tasks(names, list(self._plan), "the combination")
+        if not [t for t in self.tasks if t not in names]:
+            raise ValueError("cannot disable every head")
+        self._off |= set(names)
+        return self
+
+    def enable_all(self):
+        self._off, self._only = set(), None
+        return self
 
     def quantize(self):
         for a in self.annotators.values():
@@ -425,23 +517,78 @@ class PackAnnotator:
         return self
 
     def annotate(self, sentences, **kw):
-        outs = {v: a.annotate(sentences, **kw) for v, a in self.annotators.items()}
+        want = {}                                   # model name -> {output name: head}
+        for o in self.tasks:
+            v, t = self._plan[o]
+            want.setdefault(v, {})[o] = t
+        outs = {}
+        for v, m in want.items():
+            a = self.annotators[v]
+            saved = a.tasks
+            a.tasks = [t for t in saved if t in m.values()]
+            try:
+                outs[v] = a.annotate(sentences, **kw)
+            finally:
+                a.tasks = saved
         merged = []
         for si, sent in enumerate(sentences):
             row = []
             for j, tok in enumerate(sent):
                 d = {"token": tok}
-                for v, rows in outs.items():
-                    for k, val in rows[si][j].items():
-                        if k != "token":
-                            d[k if k not in d else f"{v}:{k}"] = val
+                for o in self.tasks:
+                    v, t = self._plan[o]
+                    d[o] = outs[v][si][j][t]
                 row.append(d)
             merged.append(row)
         return merged
 
 
+class PackAnnotator(CombinedAnnotator):
+    """All the networks of one legacy pack (``prefix`` on conflicts)."""
+
+
+def combine(sources, conflict="error", device="cpu", token=None):
+    """Build one tagger from several models.
+
+    ``sources`` is a list or a ``{name: source}`` dict; a source is an ``Annotator`` / ``CombinedAnnotator``, a repo id or
+    folder (default variant), a ``(repo, variant)`` pair, or a dict ``{"model": repo, "variant": ..., "revision": ...,
+    "pack": "<legacy pack>", "tasks": [...], "disable": [...]}`` (``tasks`` keeps only those heads, ``disable`` drops
+    heads of that model). Example::
+
+        tagger = combine({"lat": ("biblissima-textes/pie-thunder-latin", "morph"),
+                          "pos": {"model": "my-org/other-pos", "tasks": ["pos"]}}, conflict="first")
+    """
+    items = list(sources.items()) if isinstance(sources, dict) else [(None, s) for s in sources]
+    parts = {}
+    for name, s in items:
+        opts = {}
+        if isinstance(s, dict):
+            opts, s = dict(s), s["model"]
+            pack = opts.get("pack")
+        else:
+            pack = None
+        if isinstance(s, (tuple, list)):
+            s, opts["variant"] = s
+        if isinstance(s, (Annotator, CombinedAnnotator)):
+            a = s
+        elif pack:
+            a = from_pretrained_pack(s, pack, revision=opts.get("revision"), token=token, device=device)
+        else:
+            a = from_pretrained(s, variant=opts.get("variant"), revision=opts.get("revision"), token=token, device=device)
+        if opts.get("tasks"):
+            a.only(*opts["tasks"])
+        if opts.get("disable"):
+            a.disable(*opts["disable"])
+        label = name or getattr(a, "variant", None) or (Path(str(s)).name if isinstance(s, (str, Path)) else "model")
+        base, k = label, 2
+        while label in parts:
+            label, k = f"{base}{k}", k + 1
+        parts[label] = a
+    return CombinedAnnotator(parts, conflict=conflict)
+
+
 def from_pretrained_pack(repo_or_path, pack: str, revision: Optional[str] = None, cache_dir=None, token=None,
-                         device="cpu") -> PackAnnotator:
+                         device="cpu", tasks=None, disable=None) -> PackAnnotator:
     """Load every network of ``pack`` (the variants named ``"<pack>/<model>"``) from a local folder or a Hub repository
     and return them as one tagger."""
     if Path(repo_or_path).is_dir():
@@ -462,7 +609,12 @@ def from_pretrained_pack(repo_or_path, pack: str, revision: Optional[str] = None
         a = load_model(root / m["variants"][v]["path"], device)
         a.variant = v
         loaded[v] = a
-    return PackAnnotator(loaded)
+    pack_tagger = PackAnnotator(loaded, conflict="prefix")
+    if tasks:
+        pack_tagger.only(*tasks)
+    if disable:
+        pack_tagger.disable(*disable)
+    return pack_tagger
 
 
 # --------------------------------------------------------------------------------------------- push
