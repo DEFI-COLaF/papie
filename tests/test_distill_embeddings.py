@@ -4,10 +4,10 @@ import pytest
 import torch
 from transformers import T5Config, T5EncoderModel
 
-from piethunder.layers.soter import SoterEmbedding, build_soter_prompt_ids
-from piethunder.pretrain import distill
-from piethunder.pretrain.data import batched, split_sentences
-from piethunder.pretrain.teacher import TeacherEncoder
+from papie.layers.soter import SoterEmbedding, build_soter_prompt_ids
+from papie.pretrain import distill
+from papie.pretrain.data import batched, split_sentences
+from papie.pretrain.teacher import TeacherEncoder
 
 TINY = dict(d_model=16, d_kv=4, d_ff=32, num_layers=1, num_heads=2)
 
@@ -78,7 +78,7 @@ def test_loss_decreases_and_checkpoint_loads(cfg, tmp_path):
 
 
 def test_plain_text_mixture_split_and_weights(tmp_path):
-    from piethunder.pretrain.data import PlainTextMixture
+    from papie.pretrain.data import PlainTextMixture
     a, b = tmp_path / "a.txt", tmp_path / "CEMA.txt"
     a.write_text("\n".join(f"alpha beta gamma delta {i}. epsilon zeta eta theta" for i in range(200)))
     b.write_text("\n".join(f"omega psi chi phi {i}" for i in range(200)))

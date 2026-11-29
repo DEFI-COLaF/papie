@@ -5,11 +5,11 @@ import pytest
 import torch
 from transformers import T5Config, T5EncoderModel
 
-from piethunder.data.label_encoder import LabelEncoder
-from piethunder.layers.decoders import AttentionalDecoder, T5LemmaDecoder
-from piethunder.layers.embedding import ByT5Embedding
-from piethunder.layers.soter import SoterEmbedding, build_soter_prompt_ids
-from piethunder.pretrain import distill
+from papie.data.label_encoder import LabelEncoder
+from papie.layers.decoders import AttentionalDecoder, T5LemmaDecoder
+from papie.layers.embedding import ByT5Embedding
+from papie.layers.soter import SoterEmbedding, build_soter_prompt_ids
+from papie.pretrain import distill
 
 SMALL = dict(d_model=16, d_kv=4, d_ff=32, num_layers=1, num_heads=2)
 
@@ -131,7 +131,7 @@ def test_byt5_embedding_vectorised_matches_naive(tmp_path):
 
 
 def test_warmup_ramps_then_leaves_lr_alone():
-    from piethunder.model import apply_warmup
+    from papie.model import apply_warmup
     p = torch.nn.Parameter(torch.zeros(1))
     opt = torch.optim.AdamW([p], lr=1e-3)
     lrs = []

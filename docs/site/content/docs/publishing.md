@@ -19,17 +19,17 @@ A Lightning `.ckpt` is not published: it is a pickle (loading an untrusted one c
 
 ## Export, push, pull
 ```bash
-python -m piethunder.cli export-model --ckpt best.ckpt --out my-model \
+python -m papie.cli export-model --ckpt best.ckpt --out my-model \
     --license <license id> --language grc --max-sent-len 120 \
     --dataset-note "Training data and its licence." --metrics results.json
 
-python -m piethunder.cli push-model my-model <org>/<name>          # private by default; --public to publish
+python -m papie.cli push-model my-model <org>/<name>          # private by default; --public to publish
 ```
 `results.json` is a plain `{"test:lemma_accuracy": 0.97, …}` mapping, listed in the card as given. Authenticate once with `hf auth login` (or set `HF_TOKEN`); tokens are never written into the folder.
 
 Pulling:
 ```python
-from piethunder.hub import from_pretrained
+from papie.hub import from_pretrained
 
 tagger = from_pretrained("<org>/<name>", revision="<commit sha>")   # or a local folder
 tagger.annotate([["Gallia", "est", "omnis", "divisa"]])
@@ -37,26 +37,26 @@ tagger.annotate([["Gallia", "est", "omnis", "divisa"]])
 ```
 `annotate` takes tokenised sentences, batches them by length, cuts sentences longer than `max_sent_len` and joins the pieces again. `tagger.quantize()` switches to INT8 on CPU ([CPU inference]({{< relref "inference" >}})). From the command line, `annotate` accepts the same model:
 ```bash
-python -m piethunder.cli annotate --model <org>/<name> --revision <sha> --input raw.txt --output tagged.tsv
+python -m papie.cli annotate --model <org>/<name> --revision <sha> --input raw.txt --output tagged.tsv
 ```
 Only the four model files are downloaded, and they are cached by the Hub client.
 
 ## Several models in one repository (variants)
-A repository can hold several models, each in its own sub-folder, with a small `pie_thunder.json` manifest at the root and a repository card listing them:
+A repository can hold several models, each in its own sub-folder, with a small `papie.json` manifest at the root and a repository card listing them:
 ```bash
-python -m piethunder.cli export-model --ckpt base.ckpt  --out latin --variant base --default --language la
-python -m piethunder.cli export-model --ckpt extra.ckpt --out latin --variant collatinus --language la
-python -m piethunder.cli push-model latin <org>/pie-thunder-latin
+python -m papie.cli export-model --ckpt base.ckpt  --out latin --variant base --default --language la
+python -m papie.cli export-model --ckpt extra.ckpt --out latin --variant collatinus --language la
+python -m papie.cli push-model latin <org>/pie-thunder-latin
 ```
 ```
 latin/
-  pie_thunder.json      variants, default, requirements, results
+  papie.json      variants, default, requirements, results
   README.md             card with a table of the variants
   base/        config.json  label_encoder.json  model.safetensors  README.md
   collatinus/  config.json  label_encoder.json  model.safetensors  README.md
 ```
 ```python
-from piethunder.hub import from_pretrained, available_variants
+from papie.hub import from_pretrained, available_variants
 
 available_variants("<org>/pie-thunder-latin")                          # ['base', 'collatinus']
 tagger = from_pretrained("<org>/pie-thunder-latin", variant="collatinus", revision="<sha>")
@@ -77,7 +77,7 @@ A model trained with Collatinus candidate features can be exported: the publishe
 Each published variant was pulled back from the Hub and compared with its checkpoint: no differing prediction on 6 713 test tokens (Latin), 7 593 (Old French) and 5 858 (Middle French) and 4 024 (Greek, both variants). Anonymous pulls of the public repositories work without a token. A push never changes an existing repository's visibility unless `--public` or `--private` is given; new repositories start private.
 
 ## Porting legacy PaPie models (`scripts/legacy/`)
-`scripts/legacy/port_legacy.py` ports every PaPie model of a `pie-extended` checkout into **one** Hub repository (one variant `<pack>/<model>` per model), converting with `piethunder.scripts.convert_papie` (single and CRF token heads, attentional lemma decoders; models with custom character-embedding cells are listed in `NOT_CONVERTED.md`, not converted).
+`scripts/legacy/port_legacy.py` ports every PaPie model of a `pie-extended` checkout into **one** Hub repository (one variant `<pack>/<model>` per model), converting with `papie.scripts.convert_papie` (single and CRF token heads, attentional lemma decoders; models with custom character-embedding cells are listed in `NOT_CONVERTED.md`, not converted).
 
 ```bash
 python scripts/legacy/port_legacy.py build  [--packs freem occ_cont ...]   # download -> convert -> export, resumable
@@ -85,13 +85,13 @@ python scripts/legacy/port_legacy.py verify [--packs ...]                  # loa
 python scripts/legacy/port_legacy.py finish                                # repo card, LICENSES.md, NOT_CONVERTED.md
 ```
 
-The output folder (default `~/dev/hf-models/pie-thunder-legacy-papie-model`) is plain files; push it with `push-model` (private by default). Traceability is written alongside: `<pack>/SOURCE.json` (every upstream file with url, sha256, size), `<model>/PROVENANCE.json`, `PROVENANCE.md`, and `CITATIONS.bib` (`scripts/legacy/provenance.py`, `scripts/legacy/citations.py`). The original licence of each pack is copied as `LICENSE`; when upstream states none, `LICENSE_NOT_STATED.md` is written and **no licence is invented**: keep such a repository private until the licences are settled. Packs with native pie-thunder models (Latin LASLA, Old/Middle French, Greek) are excluded. A converted model is loaded with `from_pretrained_pack(repo, pack)`, which merges the single-task networks of a pack into one `PackAnnotator`.
+The output folder (default `~/dev/hf-models/pie-thunder-legacy-papie-model`) is plain files; push it with `push-model` (private by default). Traceability is written alongside: `<pack>/SOURCE.json` (every upstream file with url, sha256, size), `<model>/PROVENANCE.json`, `PROVENANCE.md`, and `CITATIONS.bib` (`scripts/legacy/provenance.py`, `scripts/legacy/citations.py`). The original licence of each pack is copied as `LICENSE`; when upstream states none, `LICENSE_NOT_STATED.md` is written and **no licence is invented**: keep such a repository private until the licences are settled. Packs with native papie models (Latin LASLA, Old/Middle French, Greek) are excluded. A converted model is loaded with `from_pretrained_pack(repo, pack)`, which merges the single-task networks of a pack into one `PackAnnotator`.
 
 ## Practices
 - **Pin a revision** (the commit sha) in code and papers; a branch or `main` can change.
 - **Push private first**, check the card, then make the repository public.
 - **State the data and its licence** in the card (`--dataset-note`, `--license`). No license is assumed: a model can inherit the terms of the data it was trained on.
-- **Name for what it is**, for example `pie-thunder-<language>-lemma-pos`, and keep variants (tagset, normalisation, with or without noise) in the card; `--base-model` records a model it was fine-tuned from.
+- **Name for what it is**, for example `papie-<language>-lemma-pos`, and keep variants (tagset, normalisation, with or without noise) in the card; `--base-model` records a model it was fine-tuned from.
 - The `format_version` in `config.json` lets newer versions of the library refuse, with a clear message, a folder they cannot read.
 
 ## Checked

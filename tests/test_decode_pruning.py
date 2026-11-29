@@ -2,8 +2,8 @@
 import pytest
 import torch
 
-from piethunder.data.label_encoder import LabelEncoder
-from piethunder.layers.decoders.advanced_attentional import AdvancedAttentionalDecoder
+from papie.data.label_encoder import LabelEncoder
+from papie.layers.decoders.advanced_attentional import AdvancedAttentionalDecoder
 
 WORDS = ["cantar", "amava", "dwalhièr", "façò", "a", "bonamen", "lo"]
 

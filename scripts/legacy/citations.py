@@ -15,12 +15,12 @@ TEX = {"é": "{\\'e}", "è": "{\\`e}", "ê": "{\\^e}", "ë": "{\\\"e}", "à": "{
 MONTH = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 tex = lambda s: "".join(TEX.get(c, c) for c in s)
 
-PIE_THUNDER = """@software{pie_thunder_2026,
+PIE_THUNDER = """@software{papie_2026,
   author    = {N{\\'e}dey, Oriane and Bawden, Rachel and Sagot, Beno{\\^i}t and Cl{\\'e}rice, Thibault},
-  title     = {pie-thunder: lemmatization and tagging for historical languages},
+  title     = {papie: lemmatization and tagging for historical languages},
   year      = {2026},
   month     = nov,
-  url       = {https://github.com/DEFI-COLaF/pie-thunder},
+  url       = {https://github.com/DEFI-COLaF/papie},
   note      = {Format of the converted models; software release date 2026-11-28}
 }"""
 PAPIE = """@inproceedings{manjavacas-etal-2019-improving,
@@ -148,7 +148,7 @@ def main():
             if r["model"].split("/")[0] == pack:
                 card = P.REPO / r["model"] / "README.md"
                 lines = [l for l in card.read_text(encoding="utf8").split("\n") if not l.startswith("- Cite:")]
-                text = "\n".join(lines).rstrip("\n") + f"\n- Cite: `{pack}/CITATION.bib` (source of the model, PaPie, pie-thunder); all entries in `CITATIONS.bib` at the root of the repository.\n"
+                text = "\n".join(lines).rstrip("\n") + f"\n- Cite: `{pack}/CITATION.bib` (source of the model, PaPie, papie); all entries in `CITATIONS.bib` at the root of the repository.\n"
                 card.write_text(text, encoding="utf8")
     (P.REPO / "CITATIONS.bib").write_text("% Sources of the models (one block per pack), then the architecture and the format shared by all.\n\n" +
                                           "\n\n".join(allb) + "\n\n% ===== shared =====\n" + PAPIE + "\n\n" + PIE_THUNDER + "\n", encoding="utf8")

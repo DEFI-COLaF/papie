@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Port every legacy PaPie model of pie-extended into ONE pie-thunder repository (hub format, one variant per model).
+"""Port every legacy PaPie model of pie-extended into ONE papie repository (hub format, one variant per model).
 
     python scripts/legacy/port_legacy.py build   [--packs lasla fro ...]   # download -> convert -> export, resumable
     python scripts/legacy/port_legacy.py verify  [--packs ...]             # load every exported variant and annotate
@@ -10,9 +10,9 @@ Layout of the repository (default ~/dev/hf-models/pie-thunder-legacy-papie-model
     <pack>/LICENSE | LICENSE_NOT_STATED.md    original licence (text), never invented
     <pack>/SOURCE.json                        every upstream file: url, sha256, size + upstream metadata
     <pack>/README.md                          what the pack is, provenance, how to cite
-    <pack>/<model>/                           one pie-thunder model (config, label encoder, safetensors, card, PROVENANCE.json)
+    <pack>/<model>/                           one papie model (config, label encoder, safetensors, card, PROVENANCE.json)
     <pack>/pipeline/                          non-model files of the pie-extended pack (tag mappings)
-    pie_thunder.json                          manifest: variant "<pack>/<model>"
+    papie.json                          manifest: variant "<pack>/<model>"
 
 Only the 12 packs whose models are PaPie ``.tar`` files are ported (grc_grecy and grc_soter run spaCy / Soter).
 Downloaded archives are untrusted data: they are kept in their own directory, read with torch's safe default
@@ -22,7 +22,7 @@ import argparse, base64, hashlib, importlib, json, shutil, subprocess, sys, trac
 from pathlib import Path
 
 PIE_EXT = Path.home() / "dev" / "nlp-pie-taggers"
-# lasla, fro, frm and grc are NOT published: pie-thunder has native Latin, French (old/middle) and Greek models
+# lasla, fro, frm and grc are NOT published: papie has native Latin, French (old/middle) and Greek models
 EXCLUDED = ["lasla", "fro", "frm", "grc"]
 PACKS = ["freem", "dum", "occ_cont", "osp", "hy_hye", "hy_hyw", "hy_xcl"]
 HF_ROOT = Path.home() / "dev" / "hf-models"
@@ -140,8 +140,8 @@ def licence_text(spdx, info):
 
 
 def build_pack(pack, limit=None):
-    from piethunder.hub import export_model, update_manifest
-    from piethunder.scripts.convert_papie import convert
+    from papie.hub import export_model, update_manifest
+    from papie.scripts.convert_papie import convert
 
     desc, files = load_pack(pack)
     src_dir, root = SOURCES / pack, REPO / pack
@@ -193,7 +193,7 @@ def build_pack(pack, limit=None):
                     "only the container changed.")
             export_model(ckpt, out_dir, license=spdx, languages=LANG[pack], description=f"{desc[0]}: {desc[3]} (task file `{stem}`)",
                          dataset_note=note, name=f"{pack}/{stem}")
-            (out_dir / "PROVENANCE.json").write_text(json.dumps({**r, "pack": pack, "converted_with": "piethunder.scripts.convert_papie",
+            (out_dir / "PROVENANCE.json").write_text(json.dumps({**r, "pack": pack, "converted_with": "papie.scripts.convert_papie",
                                                                  "license": spdx}, indent=1), encoding="utf8")
             update_manifest(REPO, f"{pack}/{stem}", description=f"{desc[0]} ({stem})", languages=LANG[pack],
                             dataset_note="Legacy PaPie model converted without retraining; see each folder's card.")
@@ -213,7 +213,7 @@ def pack_card(pack, meta, tars):
     lines = [f"# {pack}: {meta['pie_extended_title']}", "", meta["description"], "",
              f"- Language code: `{meta['language']}`", f"- Authors (pie-extended): {', '.join(meta['authors'])}",
              f"- Original licence: **{lic}**", f"- Source: {meta['homepage']}", "",
-             "Legacy PaPie models converted to pie-thunder without retraining. Each folder is one model "
+             "Legacy PaPie models converted to papie without retraining. Each folder is one model "
              "(one PaPie task file); the original archive's sha256 is in `SOURCE.json`.", "",
              "| Model | Original file | sha256 |", "|---|---|---|"]
     for r in tars:
@@ -225,8 +225,8 @@ def pack_card(pack, meta, tars):
 
 
 def verify(packs):
-    from piethunder.hub import from_pretrained
-    manifest = json.loads((REPO / "pie_thunder.json").read_text())
+    from papie.hub import from_pretrained
+    manifest = json.loads((REPO / "papie.json").read_text())
     bad = []
     for v in manifest["variants"]:
         if packs and v.split("/")[0] not in packs:
@@ -262,7 +262,7 @@ def finish():
             skipped += [(pack, x["file"], x["error"]) for x in json.loads(f.read_text())]
     if skipped:
         (REPO / "NOT_CONVERTED.md").write_text(
-            "# Not converted\n\nThese legacy PaPie models are in pie-extended but could not be converted: pie-thunder does not port the "
+            "# Not converted\n\nThese legacy PaPie models are in pie-extended but could not be converted: papie does not port the "
             "PaPie feature they use, and they were deliberately left out.\n\n| Pack | Original file | Reason |\n|---|---|---|\n" +
             "\n".join(f"| `{p}` | `{n}` | {e} |" for p, n, e in skipped) + "\n", encoding="utf8")
     card = REPO / "README.md"
@@ -270,10 +270,10 @@ def finish():
         return
     text = card.read_text(encoding="utf8")
     if "license: other" not in text:
-        text = text.replace("library_name: pie-thunder", "library_name: pie-thunder\nlicense: other\nlicense_name: per-model\nlicense_link: https://huggingface.co/biblissima-textes/pie-thunder-legacy-papie-model/blob/main/LICENSES.md", 1)
+        text = text.replace("library_name: papie", "library_name: papie\nlicense: other\nlicense_name: per-model\nlicense_link: https://huggingface.co/biblissima-textes/pie-thunder-legacy-papie-model/blob/main/LICENSES.md", 1)
     if (REPO / "NOT_CONVERTED.md").exists() and "NOT_CONVERTED.md" not in text:
-        text += "\n## Not converted\n\nSee `NOT_CONVERTED.md`: models that need PaPie features pie-thunder does not port (custom character-RNN cell).\n"
-    card.write_text(text.replace("Several variants of one model", "Legacy PaPie models of pie-extended, converted to pie-thunder "
+        text += "\n## Not converted\n\nSee `NOT_CONVERTED.md`: models that need PaPie features papie does not port (custom character-RNN cell).\n"
+    card.write_text(text.replace("Several variants of one model", "Legacy PaPie models of pie-extended, converted to papie "
                                  "(no retraining). **Licences differ per pack: see `LICENSES.md`.** Several variants", 1) if "Legacy PaPie" not in text else text,
                     encoding="utf8")
 

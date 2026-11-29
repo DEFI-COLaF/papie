@@ -2,7 +2,7 @@
 title: "Benchmarks"
 weight: 10
 ---
-Results are reported per language. **Every table says whose model each row is** — *ours* (trained with pie-thunder) or *theirs* (published by the École des chartes team, trained with Pie) — and **models are only compared when they were run on the same test file with the same scoring script.** Figures from papers or model pages, measured on other test sets, are listed apart as not comparable.
+Results are reported per language. **Every table says whose model each row is** — *ours* (trained with papie) or *theirs* (published by the École des chartes team, trained with Pie) — and **models are only compared when they were run on the same test file with the same scoring script.** Figures from papers or model pages, measured on other test sets, are listed apart as not comparable.
 
 ## Where we stand against the published models (shared test files)
 

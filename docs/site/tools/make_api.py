@@ -14,25 +14,25 @@ OUT = Path(__file__).resolve().parents[1] / "content" / "docs" / "api"
 
 PAGES = [  # (file, title, weight, intro, [modules])
     ("model", "Model and training", 1, "The Lightning module and the network it wraps.",
-     ["piethunder/model.py"]),
+     ["papie/model.py"]),
     ("embeddings", "Embeddings and encoders", 2, "Source encoders (character RNN, frozen ByT5, soter T5) and the sentence encoder.",
-     ["piethunder/layers/embedding.py", "piethunder/layers/soter.py", "piethunder/layers/encoder.py",
-      "piethunder/layers/attention.py"]),
+     ["papie/layers/embedding.py", "papie/layers/soter.py", "papie/layers/encoder.py",
+      "papie/layers/attention.py"]),
     ("decoders", "Decoders", 3, "One class per `decoder:` value; `AdvancedAttentionalDecoder` subclasses `AttentionalDecoder`.",
-     ["piethunder/layers/decoders/attentional.py", "piethunder/layers/decoders/advanced_attentional.py",
-      "piethunder/layers/decoders/levenshtein.py", "piethunder/layers/decoders/masked.py",
-      "piethunder/layers/decoders/linear.py", "piethunder/layers/decoders/t5.py"]),
+     ["papie/layers/decoders/attentional.py", "papie/layers/decoders/advanced_attentional.py",
+      "papie/layers/decoders/levenshtein.py", "papie/layers/decoders/masked.py",
+      "papie/layers/decoders/linear.py", "papie/layers/decoders/t5.py"]),
     ("data", "Data", 4, "TSV reader, label encoders, the Lightning data module, input noise and rare-label sampling.",
-     ["piethunder/data/label_encoder.py", "piethunder/data/dataset/datamodule.py",
-      "piethunder/data/dataset/dataset_tsv.py", "piethunder/data/dataset/dataset_base.py",
-      "piethunder/data/noise.py", "piethunder/data/sampling.py"]),
+     ["papie/data/label_encoder.py", "papie/data/dataset/datamodule.py",
+      "papie/data/dataset/dataset_tsv.py", "papie/data/dataset/dataset_base.py",
+      "papie/data/noise.py", "papie/data/sampling.py"]),
     ("lexicon", "Candidate features", 5, "Sources of candidate (lemma, POS) readings and their feature encoding.",
-     ["piethunder/lexicon/sources.py", "piethunder/lexicon/features.py", "piethunder/lexicon/precompute.py"]),
+     ["papie/lexicon/sources.py", "papie/lexicon/features.py", "papie/lexicon/precompute.py"]),
     ("hub", "Sharing models", 6, "Export a model as a pickle-free folder, push it to the Hugging Face Hub, load it back.",
-     ["piethunder/hub.py"]),
+     ["papie/hub.py"]),
     ("pretrain", "Pretraining and benchmarking", 7, "Embedding distillation, silver-data pretraining and the CPU benchmark.",
-     ["piethunder/pretrain/distill.py", "piethunder/pretrain/teacher.py", "piethunder/pretrain/data.py",
-      "piethunder/silver.py", "piethunder/benchmark.py"]),
+     ["papie/pretrain/distill.py", "papie/pretrain/teacher.py", "papie/pretrain/data.py",
+      "papie/silver.py", "papie/benchmark.py"]),
 ]
 
 
@@ -102,14 +102,14 @@ def cli_help(cmd):
 
 def options_tables():
     """Task fields and PIEModel constructor options, straight from the source."""
-    tree = ast.parse((ROOT / "piethunder/utils/task.py").read_text(encoding="utf8"))
+    tree = ast.parse((ROOT / "papie/utils/task.py").read_text(encoding="utf8"))
     task = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Task")
     rows = ["| Field | Type | Default |", "|---|---|---|"]
     for f in task.body:
         if isinstance(f, ast.AnnAssign):
             rows.append(f"| `{ast.unparse(f.target)}` | `{ast.unparse(f.annotation)}` | "
                         f"{'`' + ast.unparse(f.value) + '`' if f.value is not None else '*required*'} |")
-    tree = ast.parse((ROOT / "piethunder/model.py").read_text(encoding="utf8"))
+    tree = ast.parse((ROOT / "papie/model.py").read_text(encoding="utf8"))
     tree_model = tree
     pm = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PIEModel")
     init = next(n for n in pm.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
@@ -121,7 +121,7 @@ def options_tables():
         if arg.arg in ("label_encoder", "tasks", "include_lm"):
             continue  # supplied by the framework
         mrows.append(f"| `{arg.arg}` | {'`' + ast.unparse(dflt) + '`' if dflt is not None else '*required*'} |")
-    tree = ast.parse((ROOT / "piethunder/data/dataset/datamodule.py").read_text(encoding="utf8"))
+    tree = ast.parse((ROOT / "papie/data/dataset/datamodule.py").read_text(encoding="utf8"))
     dm = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PieDataModule")
     init = next(n for n in dm.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
     pos = init.args.args[1:]
@@ -132,7 +132,7 @@ def options_tables():
             continue  # linked from the top-level `tasks:` list
         ann = f"`{ast.unparse(arg.annotation)}`" if arg.annotation else ""
         drows.append(f"| `{arg.arg}` | {ann} | {'`' + ast.unparse(dflt) + '`' if dflt is not None else '*required*'} |")
-    pt = next(n for n in tree_model.body if isinstance(n, ast.ClassDef) and n.name == "PieThunder")
+    pt = next(n for n in tree_model.body if isinstance(n, ast.ClassDef) and n.name == "PaPie")
     init = next(n for n in pt.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
     pos = init.args.args[1:]
     defaults = [None] * (len(pos) - len(init.args.defaults)) + list(init.args.defaults)
@@ -162,15 +162,15 @@ def main():
           "## `tasks:` entries (`Task`)\n\n" + task_t +
           "\n\n## `data:` (`PieDataModule`)\n\n" + data_t +
           "\n\n`noise` and `sampling` are described in [Noise and rare-lemma sampling]({{< relref \"../augmentation\" >}}).\n"
-          "\n\n## `model:` (`PieThunder`)\n\n" + top_t +
+          "\n\n## `model:` (`PaPie`)\n\n" + top_t +
           "\n\nFine-tuning options (`init_from*`): [Fine-tuning and transfer]({{< relref \"../finetuning\" >}}); `candidates`: "
           "[Candidate features]({{< relref \"../candidates\" >}}).\n"
           "\n\n## `model.model_config` (`PIEModel` constructor)\n\n" + model_t +
           "\n")
-    cli = "\n\n".join(f"### `{' '.join(c[2:]) if c[:2] == ['piethunder.cli'] else ' '.join(c)}`\n\n```text\n{cli_help(c)}\n```"
-                      for c in (["piethunder.cli", "export-model"], ["piethunder.cli", "push-model"], ["piethunder.cli", "fit-silver"], ["piethunder.cli", "annotate"], ["piethunder.cli", "cpu-benchmark"], ["piethunder.lexicon.precompute"]))
+    cli = "\n\n".join(f"### `{' '.join(c[2:]) if c[:2] == ['papie.cli'] else ' '.join(c)}`\n\n```text\n{cli_help(c)}\n```"
+                      for c in (["papie.cli", "export-model"], ["papie.cli", "push-model"], ["papie.cli", "fit-silver"], ["papie.cli", "annotate"], ["papie.cli", "cpu-benchmark"], ["papie.lexicon.precompute"]))
     write("cli", "Command line", 9,
-          "All commands run as `python -m piethunder.cli <command>` (or `piethunder <command>` once installed).\n\n" + note +
+          "All commands run as `python -m papie.cli <command>` (or `papie <command>` once installed).\n\n" + note +
           "| Command | What it does |\n|---|---|\n| `fit`, `validate`, `test`, `predict` | the Lightning CLI; configured by YAML, several `-c` files merge |\n"
           "| `distill-embeddings` | distil the small T5 encoder (`-c config --set key=value …`) |\n"
           "| `export-model` | export a checkpoint as a publishable folder (safetensors, no pickles) |\n"
@@ -178,7 +178,7 @@ def main():
           "| `fit-silver` | pretrain on silver data for a set number of epochs, then fine-tune on gold |\n"
           "| `annotate` | label raw text with a trained model to create silver data |\n"
           "| `cpu-benchmark` | CPU speed and accuracy, fp32 vs INT8 |\n\n"
-          "`python -m piethunder.lexicon.precompute` is a separate module.\n\n" + cli + "\n")
+          "`python -m papie.lexicon.precompute` is a separate module.\n\n" + cli + "\n")
     print("wrote", len(list(OUT.glob("*.md"))), "pages")
 
 

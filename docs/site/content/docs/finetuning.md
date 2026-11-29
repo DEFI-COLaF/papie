@@ -40,7 +40,7 @@ The training log lists what was copied and what was left at its fresh initialisa
 **Not transferred.** The masked decoder is left fresh (with a warning); the T5 decoder is too — use `init_from` (exact) or the task's `t5_checkpoint` for it; the Levenshtein decoder raises an error. For byte-level models the label vocabulary is fixed, so `init_from` (exact) already works across languages.
 
 ## Converted PaPie models
-`python -m piethunder.scripts.convert_papie model.tar --out converted/` writes a label-encoder JSON and a Lightning checkpoint; the checkpoint can be used as `init_from` with `init_from_mode: transfer`.
+`python -m papie.scripts.convert_papie model.tar --out converted/` writes a label-encoder JSON and a Lightning checkpoint; the checkpoint can be used as `init_from` with `init_from_mode: transfer`.
 
 ## Practical notes
 - Use a **new label encoder file** for the new data, otherwise the old vocabulary is reused and the new characters become unknown.

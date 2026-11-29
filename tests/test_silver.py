@@ -2,7 +2,7 @@ from pathlib import Path
 
 import yaml
 
-from piethunder.silver import _concat_tsv, format_silver, plan_silver, read_raw
+from papie.silver import _concat_tsv, format_silver, plan_silver, read_raw
 
 CFG = {
     "tasks": [{"name": "lemma"}],

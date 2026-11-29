@@ -6,7 +6,7 @@ The Lightning module and the network it wraps.
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.model`
+## `papie.model`
 
 ### `apply_warmup`
 
@@ -131,51 +131,51 @@ exclude : list, parts to skip. Values: &quot;wemb&quot;, &quot;cemb&quot;, &quot
     &quot;sent_rnn&quot;, &quot;lm&quot;, and any task name.</pre>
 
 
-### class `PieThunder` (L.LightningModule)
+### class `PaPie` (L.LightningModule)
 
 ```python
-PieThunder(self, multilabelencoder: MultiLabelEncoder, tasks_dict: dict[str, Task], include_lm: bool, model_config: dict, task_scheduler_config: dict, optimizer_config: dict, lr_scheduler_config: dict, sample_log_n: int=20, candidates: Optional[dict]=None, init_from: Optional[str]=None, init_from_mode: str='exact', init_from_exclude: Optional[list]=None)
+PaPie(self, multilabelencoder: MultiLabelEncoder, tasks_dict: dict[str, Task], include_lm: bool, model_config: dict, task_scheduler_config: dict, optimizer_config: dict, lr_scheduler_config: dict, sample_log_n: int=20, candidates: Optional[dict]=None, init_from: Optional[str]=None, init_from_mode: str='exact', init_from_exclude: Optional[list]=None)
 ```
 
 
-<pre class="doc"><code>init_from</code>: path of a pie-thunder checkpoint whose weights warm-start this model when
+<pre class="doc"><code>init_from</code>: path of a papie checkpoint whose weights warm-start this model when
 training begins (<code>fit</code> without <code>--ckpt_path</code>; exact load, so architecture and label
 vocabulary must match; fresh optimizer and scheduler). Used by <code>fit-silver</code> to fine-tune on gold data after a silver phase.
 
 <code>candidates</code> (top level on purpose, so a small yaml can be layered on any config
-with <code>-c</code>): external lemma/POS candidate features, see <code>piethunder.lexicon</code> and
+with <code>-c</code>): external lemma/POS candidate features, see <code>papie.lexicon</code> and
 the &quot;Candidate features&quot; page of the documentation. <code>None</code> = off.</pre>
 
 
-#### `PieThunder.configure_callbacks`
+#### `PaPie.configure_callbacks`
 
 ```python
 configure_callbacks(self)
 ```
 
 
-#### `PieThunder.on_before_optimizer_step`
+#### `PaPie.on_before_optimizer_step`
 
 ```python
 on_before_optimizer_step(self, optimizer)
 ```
 
 
-#### `PieThunder.configure_optimizers`
+#### `PaPie.configure_optimizers`
 
 ```python
 configure_optimizers(self)
 ```
 
 
-#### `PieThunder.compute_loss`
+#### `PaPie.compute_loss`
 
 ```python
 compute_loss(self, batch, logits_dict, target_tasks, skip_lm=False)
 ```
 
 
-#### `PieThunder.compute_metrics`
+#### `PaPie.compute_metrics`
 
 ```python
 compute_metrics(self, inputs, preds)
@@ -186,21 +186,21 @@ compute_metrics(self, inputs, preds)
 :param preds: dict of predicted labels (encoded = integers)</pre>
 
 
-#### `PieThunder.log_loss`
+#### `PaPie.log_loss`
 
 ```python
 log_loss(self, total_loss, tasks_losses, prefix, batch_size, on_step=False, on_epoch=True, **log_kwargs)
 ```
 
 
-#### `PieThunder.log_metrics`
+#### `PaPie.log_metrics`
 
 ```python
 log_metrics(self, prefix, on_step=False, on_epoch=True, **log_kwargs)
 ```
 
 
-#### `PieThunder.on_train_epoch_start`
+#### `PaPie.on_train_epoch_start`
 
 ```python
 on_train_epoch_start(self)
@@ -211,56 +211,56 @@ on_train_epoch_start(self)
 progress = current_epoch / (max_epochs - 1).</pre>
 
 
-#### `PieThunder.training_step`
+#### `PaPie.training_step`
 
 ```python
 training_step(self, batch, batch_idx)
 ```
 
 
-#### `PieThunder.validation_step`
+#### `PaPie.validation_step`
 
 ```python
 validation_step(self, batch, batch_idx)
 ```
 
 
-#### `PieThunder.on_validation_epoch_end`
+#### `PaPie.on_validation_epoch_end`
 
 ```python
 on_validation_epoch_end(self)
 ```
 
 
-#### `PieThunder.test_step`
+#### `PaPie.test_step`
 
 ```python
 test_step(self, batch, batch_idx, dataloader_idx=0)
 ```
 
 
-#### `PieThunder.on_test_epoch_start`
+#### `PaPie.on_test_epoch_start`
 
 ```python
 on_test_epoch_start(self)
 ```
 
 
-#### `PieThunder.on_test_epoch_end`
+#### `PaPie.on_test_epoch_end`
 
 ```python
 on_test_epoch_end(self)
 ```
 
 
-#### `PieThunder.predict_step`
+#### `PaPie.predict_step`
 
 ```python
 predict_step(self, batch, batch_idx, dataloader_idx=0)
 ```
 
 
-#### `PieThunder.enable_cache`
+#### `PaPie.enable_cache`
 
 ```python
 enable_cache(self, maxsize=100000)
@@ -269,14 +269,14 @@ enable_cache(self, maxsize=100000)
 <pre class="doc">Enable the char-embedding cache on the inner model (see RNNEmbedding).</pre>
 
 
-#### `PieThunder.disable_cache`
+#### `PaPie.disable_cache`
 
 ```python
 disable_cache(self)
 ```
 
 
-#### `PieThunder.quantize`
+#### `PaPie.quantize`
 
 ```python
 quantize(self)
@@ -286,20 +286,20 @@ quantize(self)
 layers for faster CPU inference. Call after loading, before predicting.</pre>
 
 
-#### `PieThunder.setup`
+#### `PaPie.setup`
 
 ```python
 setup(self, stage=None)
 ```
 
 
-#### `PieThunder.init_from_pretrained`
+#### `PaPie.init_from_pretrained`
 
 ```python
 init_from_pretrained(self, ckpt_path, exclude=[])
 ```
 
-<pre class="doc">Warm-start this (freshly built) model from a pretrained pie-thunder
+<pre class="doc">Warm-start this (freshly built) model from a pretrained papie
 checkpoint, transferring weights block-/label-by-label so the two may
 have different vocabularies or task sets. See
 <code>PIEModel.load_state_dict_from_pretrained</code>.</pre>

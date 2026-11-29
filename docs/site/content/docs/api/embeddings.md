@@ -6,7 +6,7 @@ Source encoders (character RNN, frozen ByT5, soter T5) and the sentence encoder.
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.layers.embedding`
+## `papie.layers.embedding`
 
 <pre class="doc">Largely taken from pie.models.embedding: https://github.com/emanjavacas/pie/blob/0ca4311a57b2439994e5fcdc02f4d008ee268a9c/pie/models/embedding.py</pre>
 
@@ -182,7 +182,7 @@ forward(self, word, wlen, char, clen, raw_words=None)
 ```
 
 
-## `piethunder.layers.soter`
+## `papie.layers.soter`
 
 <pre class="doc">Soter-style byte-level T5 source encoder (student for embedding distillation).
 
@@ -314,7 +314,7 @@ forward(self, raw_words, nwords)
 ```
 
 
-## `piethunder.layers.encoder`
+## `papie.layers.encoder`
 
 <pre class="doc">Inspired from pie.models.encoder: https://github.com/emanjavacas/pie/blob/0ca4311a57b2439994e5fcdc02f4d008ee268a9c/pie/models/encoder.py</pre>
 
@@ -337,7 +337,7 @@ forward(self, inp, lengths, hidden=None)
 ```
 
 
-## `piethunder.layers.attention`
+## `papie.layers.attention`
 
 <pre class="doc">Ported verbatim (modulo imports) from pie.models.attention:
 https://github.com/emanjavacas/pie/blob/master/pie/models/attention.py

@@ -4,11 +4,11 @@ import itertools
 import pytest
 import torch
 
-from piethunder.data.label_encoder import MultiLabelEncoder
-from piethunder.layers.decoders import CRFDecoder, LinearDecoder
-from piethunder.model import PIEModel
-from piethunder.scripts.convert_papie import convert_tasks, remap_state_dict
-from piethunder.utils.task import Task
+from papie.data.label_encoder import MultiLabelEncoder
+from papie.layers.decoders import CRFDecoder, LinearDecoder
+from papie.model import PIEModel
+from papie.scripts.convert_papie import convert_tasks, remap_state_dict
+from papie.utils.task import Task
 
 SENTS = [(["a", "b", "c"], {"pos": ["X", "Y", "Z"]}), (["a", "b"], {"pos": ["Y", "X"]})]
 

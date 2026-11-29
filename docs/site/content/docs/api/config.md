@@ -78,7 +78,7 @@ Every option of the YAML config that is not a Lightning/trainer setting.
 `noise` and `sampling` are described in [Noise and rare-lemma sampling]({{< relref "../augmentation" >}}).
 
 
-## `model:` (`PieThunder`)
+## `model:` (`PaPie`)
 
 | Option | Default |
 |---|---|

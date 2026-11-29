@@ -4,7 +4,7 @@ weight: 1
 ---
 ## Install
 ```bash
-pip install -e .          # from a checkout; provides the `piethunder` CLI and `python -m piethunder.cli`
+pip install -e .          # from a checkout; provides the `papie` CLI and `python -m papie.cli`
 ```
 
 ## Data
@@ -16,14 +16,14 @@ lo      lo      DET
 gat     gat     NOUN
 manja   manjar  VERB
 ```
-CoNLL-U files convert with `python -m piethunder.scripts.conllu_to_tsv in.conllu out.tsv`.
+CoNLL-U files convert with `python -m papie.scripts.conllu_to_tsv in.conllu out.tsv`.
 
 ## Train, test, predict
 Everything is configured by one YAML (`tasks:`, `data:`, `model:`, `trainer:`); several `-c` files merge, later ones winning.
 
 ```bash
-python -m piethunder.cli fit  -c configs/oc_lemma_pos.yaml
-python -m piethunder.cli test -c configs/oc_lemma_pos.yaml --ckpt_path models/…/best.ckpt
+python -m papie.cli fit  -c configs/oc_lemma_pos.yaml
+python -m papie.cli test -c configs/oc_lemma_pos.yaml --ckpt_path models/…/best.ckpt
 ```
 
 A minimal task list:
@@ -43,7 +43,7 @@ Very long sentences are cut into chunks of `data.dataset_params.all.max_sent_len
 Useful options: `trainer.precision: bf16-mixed`, `trainer.accelerator: gpu`, early stopping and checkpointing as ordinary Lightning callbacks, and `fit --ckpt_path last.ckpt` to resume.
 
 ## Convert a PaPie model
-`python -m piethunder.scripts.convert_papie model.tar --out converted/` produces the label-encoder JSON and a Lightning checkpoint.
+`python -m papie.scripts.convert_papie model.tar --out converted/` produces the label-encoder JSON and a Lightning checkpoint.
 
 ## Commands
 | Command | Purpose |
@@ -51,4 +51,4 @@ Useful options: `trainer.precision: bf16-mixed`, `trainer.accelerator: gpu`, ear
 | `fit`, `validate`, `test`, `predict` | the Lightning CLI |
 | `distill-embeddings` | distil the small T5 encoder ([T5 approach]({{< relref "t5/distillation" >}})) |
 | `cpu-benchmark` | speed and accuracy of a checkpoint on CPU, fp32 vs INT8 ([CPU inference]({{< relref "inference" >}})) |
-| `python -m piethunder.lexicon.precompute` | caches and oracle report for [candidate features]({{< relref "candidates" >}}) |
+| `python -m papie.lexicon.precompute` | caches and oracle report for [candidate features]({{< relref "candidates" >}}) |

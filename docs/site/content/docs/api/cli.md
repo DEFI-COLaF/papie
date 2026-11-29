@@ -2,7 +2,7 @@
 title: "Command line"
 weight: 9
 ---
-All commands run as `python -m piethunder.cli <command>` (or `piethunder <command>` once installed).
+All commands run as `python -m papie.cli <command>` (or `papie <command>` once installed).
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
@@ -16,12 +16,12 @@ All commands run as `python -m piethunder.cli <command>` (or `piethunder <comman
 | `annotate` | label raw text with a trained model to create silver data |
 | `cpu-benchmark` | CPU speed and accuracy, fp32 vs INT8 |
 
-`python -m piethunder.lexicon.precompute` is a separate module.
+`python -m papie.lexicon.precompute` is a separate module.
 
-### `piethunder.cli export-model`
+### `papie.cli export-model`
 
 ```text
-usage: piethunder export-model [-h] --ckpt CKPT --out OUT [--license LICENSE]
+usage: papie export-model [-h] --ckpt CKPT --out OUT [--license LICENSE]
                                [--language LANGUAGE]
                                [--description DESCRIPTION]
                                [--dataset-note DATASET_NOTE]
@@ -49,16 +49,16 @@ options:
   --base-model BASE_MODEL
                         repo id of the model this one was fine-tuned from
   --variant VARIANT     write into <out>/<variant> and register it in
-                        <out>/pie_thunder.json (several variants in one
+                        <out>/papie.json (several variants in one
                         repository; pick one with
                         from_pretrained(variant=...))
   --default             make this variant the default one
 ```
 
-### `piethunder.cli push-model`
+### `papie.cli push-model`
 
 ```text
-usage: piethunder push-model [-h] [--public | --private] [--message MESSAGE]
+usage: papie push-model [-h] [--public | --private] [--message MESSAGE]
                              [--create-pr]
                              folder repo_id
 
@@ -76,10 +76,10 @@ options:
   --create-pr        open a pull request instead of pushing to main
 ```
 
-### `piethunder.cli fit-silver`
+### `papie.cli fit-silver`
 
 ```text
-usage: piethunder fit-silver [-h] -c CONFIG --silver SILVER --silver-epochs
+usage: papie fit-silver [-h] -c CONFIG --silver SILVER --silver-epochs
                              SILVER_EPOCHS [--workdir WORKDIR] [--force]
                              [--dry-run]
 
@@ -101,15 +101,15 @@ options:
   --dry-run             write the stage configs and print the plan only
 ```
 
-### `piethunder.cli annotate`
+### `papie.cli annotate`
 
 ```text
-usage: piethunder annotate [-h] [-c CONFIG] [--ckpt CKPT] [--model MODEL]
+usage: papie annotate [-h] [-c CONFIG] [--ckpt CKPT] [--model MODEL]
                            [--revision REVISION] [--variant VARIANT] --input
                            INPUT --output OUTPUT [--max-sent-len MAX_SENT_LEN]
                            [--batch-size BATCH_SIZE] [--device DEVICE]
 
-python -m piethunder.cli fit-silver -c config.yaml --silver silver.tsv
+python -m papie.cli fit-silver -c config.yaml --silver silver.tsv
 --silver-epochs 5
 
 options:
@@ -130,17 +130,17 @@ options:
   --device DEVICE       cpu | cuda
 ```
 
-### `piethunder.cli cpu-benchmark`
+### `papie.cli cpu-benchmark`
 
 ```text
-usage: piethunder cpu-benchmark [-h] -c CONFIG --ckpt CKPT [--test TEST]
+usage: papie cpu-benchmark [-h] -c CONFIG --ckpt CKPT [--test TEST]
                                 [--tokens TOKENS]
                                 [--max-sent-len MAX_SENT_LEN]
                                 [--threads THREADS] [--variants VARIANTS]
                                 [--batch-size BATCH_SIZE] [--seed SEED]
                                 [--json JSON]
 
-``piethunder cpu-benchmark``: CPU inference speed and accuracy of a trained
+``papie cpu-benchmark``: CPU inference speed and accuracy of a trained
 checkpoint, with and without dynamic INT8 quantization, at one or several
 thread counts.
 
@@ -160,7 +160,7 @@ options:
   --json JSON           also write the results to this file
 ```
 
-### `piethunder.lexicon.precompute`
+### `papie.lexicon.precompute`
 
 ```text
 usage: precompute.py [-h] -c CONFIG [--split {train,dev,test}] [--no-save]

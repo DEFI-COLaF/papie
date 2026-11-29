@@ -8,7 +8,7 @@ Reference for the Python API, the configuration options and the command line, ge
 
 Candidate sources (see [Candidate features]({{< relref "../candidates" >}})):
 ```python
-from piethunder.lexicon import CandidateFeatures, build_source
+from papie.lexicon import CandidateFeatures, build_source
 
 src = build_source({"name": "dictionary", "path": "train.tsv"})   # form -> lemma/POS readings
 src.candidates("manja")                                           # [Candidate(lemma=..., pos=...)]
@@ -19,10 +19,10 @@ feats.featurize([["lo", "gat", "manja"]]).shape                   # (3 words, fe
 The tiny T5 encoder as a standalone module:
 ```python
 import torch
-from piethunder.layers.soter import SoterEmbedding
+from papie.layers.soter import SoterEmbedding
 
 enc = SoterEmbedding(soter_init="scratch", output_dim=256)
 emb, outs, src_lengths = enc([["lo", "gat", "manja"]], torch.tensor([3]))
 ```
 
-INT8 quantization of a loaded model: `PieThunder.load_from_checkpoint(...).eval().quantize()`.
+INT8 quantization of a loaded model: `PaPie.load_from_checkpoint(...).eval().quantize()`.

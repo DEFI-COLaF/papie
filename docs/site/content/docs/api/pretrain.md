@@ -6,14 +6,14 @@ Embedding distillation, silver-data pretraining and the CPU benchmark.
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.pretrain.distill`
+## `papie.pretrain.distill`
 
 <pre class="doc">Feature distillation of a tiny soter-style student encoder from a frozen T5 teacher.
 
 Both models see the same NFD byte sequence of each word; the loss is applied on the
 aligned per-byte states of every word&#x27;s target form. Run with::
 
-    python -m piethunder.cli distill-embeddings -c distill.yaml [--set key=value ...]
+    python -m papie.cli distill-embeddings -c distill.yaml [--set key=value ...]
 
 The student checkpoint (<code>student.pt</code> = encoder <code>state_dict</code>; <code>student.json</code> =
 its settings) loads into <code>SoterEmbedding(soter_init=&#x27;checkpoint&#x27;, checkpoint=...)</code>.</pre>
@@ -114,7 +114,7 @@ main(argv=None)
 ```
 
 
-## `piethunder.pretrain.teacher`
+## `papie.pretrain.teacher`
 
 <pre class="doc">Frozen T5 teacher: per-word byte-span states from plain (un-prompted) sentences.</pre>
 
@@ -156,7 +156,7 @@ word_states(self, sentences, layers)
 ```
 
 
-## `piethunder.pretrain.data`
+## `papie.pretrain.data`
 
 <pre class="doc">Raw-text reader for embedding distillation.
 
@@ -213,18 +213,18 @@ stream(self, split='train', n=None)
 <pre class="doc">Infinite (<code>n=None</code>) or <code>n</code>-long stream of sentences (lists of words).</pre>
 
 
-## `piethunder.silver`
+## `papie.silver`
 
 <pre class="doc">Silver-data pretraining followed by gold fine-tuning, and silver-data creation.
 
 <code>fit-silver</code> — train for a *manual number of epochs on silver data* (automatically annotated,
 noisier, usually much larger), then fine-tune on the gold data with the usual early stopping::
 
-    python -m piethunder.cli fit-silver -c config.yaml --silver silver.tsv --silver-epochs 5
+    python -m papie.cli fit-silver -c config.yaml --silver silver.tsv --silver-epochs 5
 
 <code>annotate</code> — produce a silver TSV by running a trained model over raw text::
 
-    python -m piethunder.cli annotate -c config.yaml --ckpt teacher.ckpt --input raw.txt --output silver.tsv
+    python -m papie.cli annotate -c config.yaml --ckpt teacher.ckpt --input raw.txt --output silver.tsv
 
 Both stages run through the ordinary <code>fit</code> command, so every config option applies unchanged.</pre>
 
@@ -290,12 +290,12 @@ annotate(argv=None)
 ```
 
 
-## `piethunder.benchmark`
+## `papie.benchmark`
 
-<pre class="doc"><code>piethunder cpu-benchmark</code>: CPU inference speed and accuracy of a trained checkpoint,
+<pre class="doc"><code>papie cpu-benchmark</code>: CPU inference speed and accuracy of a trained checkpoint,
 with and without dynamic INT8 quantization, at one or several thread counts.
 
-    python -m piethunder.cli cpu-benchmark -c config.yaml --ckpt best.ckpt         [--test test.tsv] [--tokens 20000] [--threads 1,8] [--variants fp32,int8]
+    python -m papie.cli cpu-benchmark -c config.yaml --ckpt best.ckpt         [--test test.tsv] [--tokens 20000] [--threads 1,8] [--variants fp32,int8]
 
 The same random sample of the test file (sentences chunked to <code>--max-sent-len</code> words) is run
 through every (variant, threads) pair after a warm-up batch; tokens per second covers

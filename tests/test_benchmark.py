@@ -2,7 +2,7 @@
 
 
 def test_cpu_benchmark_sampling_and_table(tmp_path):
-    from piethunder.benchmark import format_table, sample_test_file
+    from papie.benchmark import format_table, sample_test_file
     tsv = tmp_path / "t.tsv"
     tsv.write_text("token\tlemma\n" + "\n".join(f"w{i}\tl{i}" for i in range(10)) + "\n\nx\ty\n")
     out = tmp_path / "s.tsv"

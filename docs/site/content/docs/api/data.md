@@ -6,7 +6,7 @@ TSV reader, label encoders, the Lightning data module, input noise and rare-labe
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.data.label_encoder`
+## `papie.data.label_encoder`
 
 <pre class="doc">Original code from pie.data.dataset (LabelEncoder, MultiLabelEncoder): https://github.com/emanjavacas/pie/blob/master/pie/data/dataset.py</pre>
 
@@ -235,7 +235,7 @@ set_known_and_ambiguous_tokens(self, train_reader)
 
 <pre class="doc">Retrieves known and ambiguous token for all label encoders, for one dataset
 
-:param train_reader: instance of a subclass of piethunder.data.dataset.dataset_base.Reader
+:param train_reader: instance of a subclass of papie.data.dataset.dataset_base.Reader
 :return: Known set of tokens, ambiguous token par task (Dict[task, Set[str])</pre>
 
 
@@ -287,7 +287,7 @@ from_json(cls, path)
 ```
 
 
-## `piethunder.data.dataset.datamodule`
+## `papie.data.dataset.datamodule`
 
 ### class `PieDataModule` (L.LightningDataModule)
 
@@ -297,8 +297,8 @@ PieDataModule(self, path_train, path_val, path_test, tasks: List[Task], multilab
 
 
 <pre class="doc"><code>sampling</code>: up-sample sentences with rare labels in the training set (see
-<code>piethunder.data.sampling</code>). <code>noise</code>: input-noise strategies for the training set only
-(see <code>piethunder.data.noise</code>). Both are top-level <code>data</code> keys so a small yaml can be layered
+<code>papie.data.sampling</code>). <code>noise</code>: input-noise strategies for the training set only
+(see <code>papie.data.noise</code>). Both are top-level <code>data</code> keys so a small yaml can be layered
 on any config with <code>-c</code>.</pre>
 
 
@@ -374,7 +374,7 @@ batch = {
 }</pre>
 
 
-## `piethunder.data.dataset.dataset_tsv`
+## `papie.data.dataset.dataset_tsv`
 
 ### class `TSVReader` (Reader)
 
@@ -419,7 +419,7 @@ PieDatasetFromTSV(self, path, tasks_names, label_encoder, sep='\t', tasks_column
 
 
 <pre class="doc"><code>noise</code>: input-noise strategies applied to the words of each sample (see
-<code>piethunder.data.noise</code>); labels are never changed. Set it for the training set only.</pre>
+<code>papie.data.noise</code>); labels are never changed. Set it for the training set only.</pre>
 
 
 #### `PieDatasetFromTSV.sentence_labels`
@@ -443,7 +443,7 @@ A sentence longer than <code>max_sent_len</code> tokens is cut into chunks (<cod
 as its own sample; <code>self.sent_lengths[i]</code> is the number of tokens of sample <code>i</code>.</pre>
 
 
-## `piethunder.data.dataset.dataset_base`
+## `papie.data.dataset.dataset_base`
 
 ### class `Reader` (ABC)
 
@@ -466,7 +466,7 @@ PieDataset(self, path, tasks, label_encoder, max_sents=None, max_sent_len=None, 
 ```
 
 
-## `piethunder.data.noise`
+## `papie.data.noise`
 
 <pre class="doc">Input noise for training (data augmentation): the input words are perturbed, the gold labels are not.
 
@@ -543,7 +543,7 @@ apply_noise(words: List[str], noise: Optional[dict], rng: Optional[random.Random
 <pre class="doc">Return the (possibly) perturbed copy of a sentence&#x27;s words; <code>noise</code> as described above.</pre>
 
 
-## `piethunder.data.sampling`
+## `papie.data.sampling`
 
 <pre class="doc">Training-set sampling that up-samples sentences containing rare labels (typically rare lemmas).
 

@@ -2,7 +2,7 @@
 title: "Latin: CPU speed"
 weight: 2
 ---
-Same fixed 20 000-token sample of the LASLA test file for every model, run after a warm-up; tokens per second, with accuracy on that sample in brackets (lemma / POS). *Ours* = pie-thunder models, *theirs* = the published Pie models. All rows ran on the same machine, which was shared with training jobs, so read the ratios.
+Same fixed 20 000-token sample of the LASLA test file for every model, run after a warm-up; tokens per second, with accuracy on that sample in brackets (lemma / POS). *Ours* = papie models, *theirs* = the published Pie models. All rows ran on the same machine, which was shared with training jobs, so read the ratios.
 
 | Model | Whose | 1 thread | 8 threads |
 |---|---|---|---|

@@ -4,9 +4,9 @@ AttentionalDecoder) configs byte-for-byte unchanged."""
 
 import torch
 
-from piethunder.data.label_encoder import LabelEncoder
-from piethunder.layers.decoders.masked import MaskedCharacterDecoder
-from piethunder.utils import constants, torch_utils
+from papie.data.label_encoder import LabelEncoder
+from papie.layers.decoders.masked import MaskedCharacterDecoder
+from papie.utils import constants, torch_utils
 
 WORDS = ["cantar", "amava", "dixit"]
 IN_DIM = 8

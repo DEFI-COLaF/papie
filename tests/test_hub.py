@@ -5,10 +5,10 @@ from unittest import mock
 import pytest
 import torch
 
-from piethunder import hub
-from piethunder.data.label_encoder import MultiLabelEncoder
-from piethunder.model import PieThunder
-from piethunder.utils.task import Task
+from papie import hub
+from papie.data.label_encoder import MultiLabelEncoder
+from papie.model import PaPie
+from papie.utils.task import Task
 
 SENTS = [(["cano", "arma", "viri"], {"lemma": ["cano", "arma", "vir"], "pos": ["VER", "NOM", "NOM"]}),
          (["arma", "cano"], {"lemma": ["arma", "cano"], "pos": ["NOM", "VER"]})]
@@ -21,7 +21,7 @@ def tiny_model():
     mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
     mle.fit(SENTS)
     torch.manual_seed(0)
-    return PieThunder(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
+    return PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
                       model_config=dict(wemb_dim=0, cemb_dim=8, cemb_layers=1, sent_layers=1, sent_hidden_size=8,
                                         rnn_cell="GRU", dropout=0.0),
                       task_scheduler_config={}, optimizer_config={}, lr_scheduler_config={})
@@ -126,7 +126,7 @@ def tiny_model_with_candidates():
     cand = {"inject": ["emb", "outs"], "pos_task": "pos", "lemma_hash_dim": 4,
             "sources": [{"name": "callable", "function": "tests.test_hub:fake_cands", "cache_path": "/local/cache.json"}]}
     torch.manual_seed(1)
-    m = PieThunder(multilabelencoder=model.multilabelencoder, tasks_dict=model.tasks, include_lm=False,
+    m = PaPie(multilabelencoder=model.multilabelencoder, tasks_dict=model.tasks, include_lm=False,
                    model_config=dict(wemb_dim=0, cemb_dim=8, cemb_layers=1, sent_layers=1, sent_hidden_size=8,
                                      rnn_cell="GRU", dropout=0.0),
                    task_scheduler_config={}, optimizer_config={}, lr_scheduler_config={}, candidates=cand)
@@ -208,7 +208,7 @@ def test_unknown_variant_and_single_model_folders(tmp_path):
 
 def test_hub_variant_downloads_only_that_variant(tmp_path):
     root, *_ = make_repo(tmp_path)
-    manifest = root / "pie_thunder.json"
+    manifest = root / "papie.json"
     with mock.patch("huggingface_hub.hf_hub_download", return_value=str(manifest)), \
             mock.patch("huggingface_hub.snapshot_download", return_value=str(root)) as dl:
         tagger = hub.from_pretrained("org/name", variant="with-candidates", revision="abc")

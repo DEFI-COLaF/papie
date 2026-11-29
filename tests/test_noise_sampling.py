@@ -2,8 +2,8 @@ import random
 
 import pytest
 
-from piethunder.data.noise import STRATEGIES, apply_noise, validate
-from piethunder.data.sampling import describe, sentence_weights
+from papie.data.noise import STRATEGIES, apply_noise, validate
+from papie.data.sampling import describe, sentence_weights
 
 W = ["Arma", "virumque", "cano", "Troiae"]
 

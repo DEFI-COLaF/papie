@@ -5,7 +5,7 @@
 
 Per model (`<pack>/<model>/PROVENANCE.json`, plus a section of its card): where the original archive was pulled from
 (file URL, upstream release / Zenodo record, DOI), its sha256, when it was retrieved, what it was trained on (as recorded
-in the archive), its licence and the evidence for it, and how it was converted (converter source hash, pie-thunder commit,
+in the archive), its licence and the evidence for it, and how it was converted (converter source hash, papie commit,
 sha256 of the converted weights). Repository level: `PROVENANCE.md` (table) and `provenance.json` (all records).
 Paths recorded in the archives that point into somebody's home directory are reduced to file names."""
 import datetime, gzip, hashlib, json, os, re, subprocess, tarfile
@@ -76,14 +76,14 @@ def zenodo_info(url, upstream):
 
 
 def main():
-    converter = ROOT / "piethunder" / "scripts" / "convert_papie.py"
+    converter = ROOT / "papie" / "scripts" / "convert_papie.py"
     tool = {"pie_extended_repository": git(PIE_EXT, "remote", "get-url", "origin"),
             "pie_extended_commit": git(PIE_EXT, "rev-parse", "--short", "HEAD"),
             "pie_extended_version": git(PIE_EXT, "describe", "--tags")}
-    conv = {"tool": "piethunder.scripts.convert_papie, then piethunder.hub.export_model",
-            "pie_thunder_commit": git(ROOT, "rev-parse", "--short", "HEAD"),
-            "pie_thunder_worktree_modified": bool(git(ROOT, "status", "--porcelain", "--", "piethunder")),
-            "converter_sha256": sha(converter), "hub_sha256": sha(ROOT / "piethunder" / "hub.py")}
+    conv = {"tool": "papie.scripts.convert_papie, then papie.hub.export_model",
+            "papie_commit": git(ROOT, "rev-parse", "--short", "HEAD"),
+            "papie_worktree_modified": bool(git(ROOT, "status", "--porcelain", "--", "papie")),
+            "converter_sha256": sha(converter), "hub_sha256": sha(ROOT / "papie" / "hub.py")}
     records = []
     for pack in P.PACKS:
         meta = json.loads((P.REPO / pack / "SOURCE.json").read_text())
@@ -131,7 +131,7 @@ def main():
                     f"{r['license']['spdx'] or 'not stated'} |")
     (P.REPO / "PROVENANCE.md").write_text(
         "# Provenance\n\nEvery model here is a legacy PaPie model taken unchanged from the pie-extended packs listed below, "
-        "converted to pie-thunder format without retraining. Per-model details (download URL, upstream release/DOI, retrieval date, "
+        "converted to papie format without retraining. Per-model details (download URL, upstream release/DOI, retrieval date, "
         "training files recorded in the archive, converter versions, hashes of the original and converted files) are in "
         "`<pack>/<model>/PROVENANCE.json` and all together in `provenance.json`.\n\n" + "\n".join(rows) + "\n", encoding="utf8")
     print(len(records), "records")

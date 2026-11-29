@@ -1,8 +1,8 @@
 cff-version: 1.2.0
-message: "If you use pie-thunder, please cite it as below. If you use the architecture, please also cite the original Pie article (see references)."
+message: "If you use PaPie 1.x, please cite it as below. If you use the architecture, please also cite the original Pie article (see references)."
 type: software
-title: "pie-thunder: lemmatization and tagging for historical languages"
-abstract: "A PyTorch-Lightning library for lemmatization and tagging (POS, morphology) of historical languages, adapted from Pie / PaPie."
+title: "PaPie 1.0: lemmatization and tagging for historical languages"
+abstract: "A PyTorch-Lightning library for lemmatization and tagging (POS, morphology) of historical languages, the next major version of PaPie (itself a fork of Pie)."
 authors:
   - family-names: "Nédey"
     given-names: "Oriane"
@@ -14,8 +14,8 @@ authors:
     given-names: "Thibault"
     orcid: "https://orcid.org/0000-0003-1852-9204"
 date-released: "2026-11-28"
-repository-code: "https://github.com/DEFI-COLaF/pie-thunder"
-url: "https://defi-colaf.github.io/pie-thunder/"
+repository-code: "https://github.com/DEFI-COLaF/papie"
+url: "https://defi-colaf.github.io/papie/"
 keywords:
   - lemmatization
   - POS tagging

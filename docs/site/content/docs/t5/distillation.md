@@ -36,6 +36,6 @@ decoder_infill: false        # true: joint hole filling (section 2)
 ```
 
 ```bash
-python -m piethunder.cli distill-embeddings -c distill.yaml \
+python -m papie.cli distill-embeddings -c distill.yaml \
   --set "teacher_layers=[8]" max_steps=20000 out_dir=models/distill_joint_l8 decoder_infill=true
 ```

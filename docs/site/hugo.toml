@@ -1,6 +1,6 @@
 baseURL = "/"
 locale = "en"
-title = "pie-thunder · lemmatization and tagging for historical languages"
+title = "papie · lemmatization and tagging for historical languages"
 disableKinds = ["taxonomy", "term", "RSS"]
 enableRobotsTXT = false
 

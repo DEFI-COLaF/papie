@@ -3,9 +3,9 @@ its plumbing through MultiLabelEncoder."""
 
 import torch
 
-from piethunder.data.label_encoder import LabelEncoder, MultiLabelEncoder
-from piethunder.layers.decoders.masked import MaskedCharacterDecoder
-from piethunder.utils import constants
+from papie.data.label_encoder import LabelEncoder, MultiLabelEncoder
+from papie.layers.decoders.masked import MaskedCharacterDecoder
+from papie.utils import constants
 
 
 WORDS = ["cantar", "amava", "dwalhièr", "façò"]  # incl. multi-byte UTF-8 chars

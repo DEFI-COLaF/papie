@@ -3,7 +3,7 @@ import unicodedata
 import pytest
 import torch
 
-from piethunder.layers.soter import (
+from papie.layers.soter import (
     BYTE_OFFSET, EOS_ID, ETGT_ID, SEP_ID, SPACE_ID, TGT_ID,
     SoterEmbedding, build_soter_prompt_ids,
 )

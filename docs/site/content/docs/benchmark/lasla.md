@@ -2,7 +2,7 @@
 title: "Latin: LASLA comparison"
 weight: 1
 ---
-*Ours* = models trained with pie-thunder. *Theirs* = the lasla-plus model {{< cite "lasla_models" >}} (Pie, École des chartes), trained on LASLA data with glued enclitics and `NOMcom`/`VER`-style tags. Models are compared **on the data and tagset they were trained on**: scoring lasla-plus on a variant with split clitics and different tags gives a misleading 0.916 lemma accuracy. **Models are only compared when run on the same test file with the same scoring script.**
+*Ours* = models trained with papie. *Theirs* = the lasla-plus model {{< cite "lasla_models" >}} (Pie, École des chartes), trained on LASLA data with glued enclitics and `NOMcom`/`VER`-style tags. Models are compared **on the data and tagset they were trained on**: scoring lasla-plus on a variant with split clitics and different tags gives a misleading 0.916 lemma accuracy. **Models are only compared when run on the same test file with the same scoring script.**
 
 ## 1. Shared test file: ours against theirs
 LASLA test file of the lasla-plus data (169 819 tokens). Both sides were trained on the train part of the same data. One scoring script for all rows: the same tokens, sentences cut at 35 tokens, lemma and POS as exact matches after NFKC normalisation.

@@ -1,6 +1,6 @@
-from piethunder.data.dataset.dataset_tsv import PieDatasetFromTSV
-from piethunder.data.label_encoder import MultiLabelEncoder
-from piethunder.utils.task import Task
+from papie.data.dataset.dataset_tsv import PieDatasetFromTSV
+from papie.data.label_encoder import MultiLabelEncoder
+from papie.utils.task import Task
 
 SENTS = [(["a", "b", "c", "d", "e", "f", "g"], {"lemma": list("abcdefg")}), (["h", "i"], {"lemma": ["h", "i"]})]
 
@@ -40,7 +40,7 @@ def test_max_sents_counts_chunks(tmp_path):
 
 
 def test_split_lengths_prefers_punctuation():
-    from piethunder.data.dataset.dataset_tsv import split_lengths
+    from papie.data.dataset.dataset_tsv import split_lengths
     forms = ["a"] * 4 + ["b·"] + ["c"] * 3 + [";"] + ["d"] * 6      # 15 tokens; boundaries at index 4 and 8
     assert split_lengths(forms, 6) == [6, 6, 3]                      # fixed cuts
     assert split_lengths(forms, 6, ".;·") == [5, 4, 6]               # after "b·", after ";", then the rest
@@ -49,7 +49,7 @@ def test_split_lengths_prefers_punctuation():
 
 
 def test_min_ratio_avoids_tiny_chunks():
-    from piethunder.data.dataset.dataset_tsv import split_lengths
+    from papie.data.dataset.dataset_tsv import split_lengths
     forms = ["a·"] + ["b"] * 11                                       # boundary at the very first token
     assert split_lengths(forms, 6, "·") == [6, 6]                     # 1-token chunk refused (< 25 % of 6)
 

@@ -3,11 +3,11 @@ title: "CPU inference"
 weight: 8
 ---
 ## INT8 quantization
-`PieThunder.quantize()` converts LSTM/GRU/Linear layers to dynamic INT8 after loading — no retraining. Measured on two Latin models — the best benchmark architecture (copy decoder, byte input) and lasla-plus — on 20 000 test tokens (the effect comes from the layer types, not the language):
+`PaPie.quantize()` converts LSTM/GRU/Linear layers to dynamic INT8 after loading — no retraining. Measured on two Latin models — the best benchmark architecture (copy decoder, byte input) and lasla-plus — on 20 000 test tokens (the effect comes from the layer types, not the language):
 
 | Model | Variant | 1 thread | 8 threads | Lemma | POS |
 |---|---|---|---|---|---|
-| copy decoder (pie-thunder) | fp32 | 514 tok/s | 1 377 tok/s | 0.9700 | 0.9635 |
+| copy decoder (papie) | fp32 | 514 tok/s | 1 377 tok/s | 0.9700 | 0.9635 |
 | | **int8** | **798** (1.55×) | **2 109** (1.53×) | 0.9696 | 0.9639 |
 | lasla-plus (pie) | fp32 | 484 tok/s | 1 438 tok/s | 0.9718 | 0.9606 |
 | | **int8** | **745** (1.54×) | **2 088** (1.45×) | 0.9717 | 0.9604 |
@@ -39,7 +39,7 @@ tagger = from_pretrained("<org>/<name>").quantize()
 tagger.annotate(sentences, workers=8)           # fp32: the same output as workers=1
 ```
 ```bash
-python -m piethunder.cli annotate --model <org>/<name> --input raw.txt --output tagged.tsv --workers 8 --quantize
+python -m papie.cli annotate --model <org>/<name> --input raw.txt --output tagged.tsv --workers 8 --quantize
 ```
 Sentences are sorted by length and handed out in shards, so every process gets batches of similar lengths and the order of the result is unchanged. It needs a model loaded from an exported folder or a Hub repository (each process loads it once), and it is meant for CPU.
 
@@ -55,7 +55,7 @@ Exporting the character and sentence BiRNN blocks to ONNX works and is numerical
 
 ## Benchmark your own model
 ```bash
-python -m piethunder.cli cpu-benchmark -c config.yaml --ckpt best.ckpt \
+python -m papie.cli cpu-benchmark -c config.yaml --ckpt best.ckpt \
     --tokens 20000 --threads 1,8 --variants fp32,int8
 ```
 ```

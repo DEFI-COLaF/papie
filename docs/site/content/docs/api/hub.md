@@ -6,7 +6,7 @@ Export a model as a pickle-free folder, push it to the Hugging Face Hub, load it
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.hub`
+## `papie.hub`
 
 <pre class="doc">Share trained models: export to a self-contained folder, push it to the Hugging Face Hub, pull it back.
 
@@ -17,9 +17,9 @@ A published model is a folder of plain files, with no pickles (so loading one do
     model.safetensors   weights
     README.md           model card
 
-    python -m piethunder.cli export-model --ckpt best.ckpt --out my-model --license cc-by-4.0 --language grc
-    python -m piethunder.cli push-model my-model org/pie-thunder-grc-lemma-pos          # private by default
-    &gt;&gt;&gt; from piethunder.hub import from_pretrained
+    python -m papie.cli export-model --ckpt best.ckpt --out my-model --license cc-by-4.0 --language grc
+    python -m papie.cli push-model my-model org/pie-thunder-grc-lemma-pos          # private by default
+    &gt;&gt;&gt; from papie.hub import from_pretrained
     &gt;&gt;&gt; tagger = from_pretrained(&quot;org/pie-thunder-grc-lemma-pos&quot;, revision=&quot;&lt;commit sha&gt;&quot;)
     &gt;&gt;&gt; tagger.annotate([[&quot;τὰ&quot;, &quot;γὰρ&quot;, &quot;πρὸ&quot;]])
 
@@ -42,7 +42,7 @@ allowed, and local paths (<code>package_path</code>, <code>cache_path</code>) ar
 export_model(ckpt, out_dir, *, license=None, languages=(), description='', metrics=None, dataset_note='', max_sent_len=None, keep_stats=False, name=None, base_model=None)
 ```
 
-<pre class="doc">Write the publishable folder for a trained Lightning checkpoint (or a <code>PieThunder</code> instance).</pre>
+<pre class="doc">Write the publishable folder for a trained Lightning checkpoint (or a <code>PaPie</code> instance).</pre>
 
 
 ### `render_card`
@@ -60,7 +60,7 @@ render_card(config, mle, n_params, *, license, description, metrics, dataset_not
 update_manifest(root, variant, *, description='', requires=(), metrics=None, make_default=False, languages=(), dataset_note='', license=None)
 ```
 
-<pre class="doc">Register <code>variant</code> (a sub-folder of <code>root</code> written by <code>export_model</code>) in <code>root/pie_thunder.json</code> and
+<pre class="doc">Register <code>variant</code> (a sub-folder of <code>root</code> written by <code>export_model</code>) in <code>root/papie.json</code> and
 refresh the repository card. A repository with a manifest holds several models that <code>from_pretrained</code> can pick
 between with <code>variant=</code>; the first registered one is the default unless another is marked.</pre>
 
@@ -134,7 +134,7 @@ downloaded.</pre>
 ### `push_to_hub`
 
 ```python
-push_to_hub(folder, repo_id, *, private=None, token=None, commit_message='Add pie-thunder model', revision=None, create_pr=False)
+push_to_hub(folder, repo_id, *, private=None, token=None, commit_message='Add papie model', revision=None, create_pr=False)
 ```
 
 <pre class="doc">Upload an exported folder. A new repository is created **private**; an existing one keeps its visibility unless

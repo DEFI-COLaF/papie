@@ -6,7 +6,7 @@ Sources of candidate (lemma, POS) readings and their feature encoding.
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.lexicon.sources`
+## `papie.lexicon.sources`
 
 <pre class="doc">Candidate sources: external analyzers or dictionaries that propose the possible
 (lemma, POS) readings of a word form.
@@ -170,7 +170,7 @@ build_source(spec) -> CandidateSource
 <pre class="doc">Instantiate a source from a config dict (see module docstring); instances pass through.</pre>
 
 
-## `piethunder.lexicon.features`
+## `papie.lexicon.features`
 
 <pre class="doc">Categorical encoding of candidate (lemma, POS) readings as model features.
 
@@ -212,12 +212,12 @@ forward(self, emb, cemb_outs, src_lengths, raw_words, wlen)
 <code>emb</code> is (words, batch, d) time-major; <code>cemb_outs</code> is (T, N flat words, d_outs).</pre>
 
 
-## `piethunder.lexicon.precompute`
+## `papie.lexicon.precompute`
 
 <pre class="doc">Precompute candidates for every form of a config&#x27;s data, save the caches, and print an
 *oracle* report (how often the gold lemma / POS is among the candidates).
 
-    python -m piethunder.lexicon.precompute -c configs/x.yaml [--split dev] [--no-save]
+    python -m papie.lexicon.precompute -c configs/x.yaml [--split dev] [--no-save]
 
 Reads <code>model.candidates.sources</code> and the data paths / task columns from the
 same config the model trains with; sources with a <code>cache_path</code> are persisted there.</pre>

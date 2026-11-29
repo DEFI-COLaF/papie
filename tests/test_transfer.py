@@ -2,9 +2,9 @@
 import pytest
 import torch
 
-from piethunder.data.label_encoder import MultiLabelEncoder
-from piethunder.model import PIEModel
-from piethunder.utils.task import Task
+from papie.data.label_encoder import MultiLabelEncoder
+from papie.model import PIEModel
+from papie.utils.task import Task
 
 SENTS_A = [(["cano", "arma"], {"lemma": ["cano", "arma"], "pos": ["VER", "NOM"]})]
 SENTS_B = [(["cano", "arma", "viri"], {"lemma": ["cano", "arma", "vir"], "pos": ["VER", "NOM", "ADJ"]})]  # +tag, +chars

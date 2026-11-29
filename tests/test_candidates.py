@@ -3,11 +3,11 @@ import json
 import pytest
 import torch
 
-from piethunder.layers.embedding import PIEEmbedding, RNNEmbedding
-from piethunder.layers.soter import SoterEmbedding
-from piethunder.lexicon import (CachedSource, Candidate, CandidateFeatures, CandidateSource,
+from papie.layers.embedding import PIEEmbedding, RNNEmbedding
+from papie.layers.soter import SoterEmbedding
+from papie.lexicon import (CachedSource, Candidate, CandidateFeatures, CandidateSource,
                                 DictionarySource, build_source)
-from piethunder.lexicon.sources import CallableSource
+from papie.lexicon.sources import CallableSource
 
 TINY = {"d_model": 16, "d_kv": 4, "d_ff": 32, "num_layers": 1, "num_heads": 2}
 TSV = "token\tlemma\tpos\narma\tarma\tNOMcom\narma\tarmo\tVER\nvirum\tvir\tNOMcom\nCano\tcano\tVER\n"
@@ -145,7 +145,7 @@ def test_ikelos_source_with_an_optional_tag_map(monkeypatch):
              "ἐν": [_An("ἐν", "indeclinable", "prep")], "μέν": [_An("μέν", "indeclinable", "particle")],
              "λόγος": [_An("λόγος", "noun", "os_ou")]}
     monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos(table))
-    from piethunder.lexicon import IkelosSource
+    from papie.lexicon import IkelosSource
     s = IkelosSource(tag_map=TAGS)
     got = {(c.lemma, c.pos) for c in s.candidates("ἐράω")}
     assert got == {("ἐράω", "VERB"), ("ἐράω", "AUX")}                       # homograph digits stripped, duplicates merged
@@ -159,7 +159,7 @@ def test_ikelos_source_with_an_optional_tag_map(monkeypatch):
 
 def test_ikelos_source_from_config_and_export_rules(monkeypatch):
     import sys
-    from piethunder import hub
+    from papie import hub
     monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos({}))
     src = build_source({"name": "ikelos", "tag_map": TAGS, "cache_path": None})
     assert src.pos_tags() and src.candidates("x") == []
@@ -172,7 +172,7 @@ def test_ikelos_native_labels_without_a_tag_map(monkeypatch):
     table = {"τὰ": [_An("ὁ", "indeclinable", "article")], "ἦν": [_An("εἰμί", "verb"), _An("εἰμί", "verb")],
              "λόγος": [_An("λόγος", "noun", "os_ou")]}
     monkeypatch.setitem(sys.modules, "ikelos", _fake_ikelos(table))
-    from piethunder.lexicon import IkelosSource
+    from papie.lexicon import IkelosSource
     s = IkelosSource()                                                   # no tag_map: the native labels are the features
     assert [(c.lemma, c.pos) for c in s.candidates("τὰ")] == [("ὁ", "indeclinable article")]
     assert [(c.lemma, c.pos) for c in s.candidates("ἦν")] == [("εἰμί", "verb")]

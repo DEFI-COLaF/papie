@@ -8,7 +8,7 @@ Gold annotations are scarce; unlabelled text is not. **Silver data** is text lab
 
 ## Train
 ```bash
-python -m piethunder.cli fit-silver -c config.yaml \
+python -m papie.cli fit-silver -c config.yaml \
     --silver silver.tsv --silver-epochs 5
 ```
 `config.yaml` is the ordinary config for the **gold** data. The command runs two stages through the normal `fit`:
@@ -24,7 +24,7 @@ The silver file uses the same format and columns as the gold data (see [Getting 
 Any process that writes a TSV works. `annotate` labels raw text with a trained model:
 
 ```bash
-python -m piethunder.cli annotate -c config.yaml --ckpt teacher.ckpt \
+python -m papie.cli annotate -c config.yaml --ckpt teacher.ckpt \
     --input raw.txt --output silver.tsv [--device cuda]
 ```
 The input is plain text (one sentence per line, whitespace-separated tokens) or a TSV with tokens in column 0. Every task in the config is predicted and written at its configured column. Long sentences are split at `--max-sent-len` (35).

@@ -2,10 +2,10 @@
 import pytest
 import torch
 
-from piethunder.data.label_encoder import MultiLabelEncoder
-from piethunder.layers.decoders.linear import LinearDecoder
-from piethunder.model import PIEModel, PieThunder
-from piethunder.utils.task import Task
+from papie.data.label_encoder import MultiLabelEncoder
+from papie.layers.decoders.linear import LinearDecoder
+from papie.model import PIEModel, PaPie
+from papie.utils.task import Task
 
 SENTS_LEMMA = [(["cano", "arma"], {"lemma": ["cano", "arma"]})]
 SENTS_MORPH = [(["cano", "arma", "viri"], {"pos": ["VER", "NOM", "ADJ"], "Case": ["_", "Acc", "Nom"],
@@ -30,7 +30,7 @@ def morph_module(hidden=0, freeze=True):
     tasks = morph_tasks(hidden)
     mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
     mle.fit(SENTS_MORPH)
-    return PieThunder(
+    return PaPie(
         multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False, model_config=dict(MODEL_CFG),
         task_scheduler_config={"monitor": "loss", "factor": 1.0, "patience": 1000, "threshold": 0.0, "min_weight": 1.0},
         optimizer_config={"name": "Adam", "lr": 1e-2},
@@ -68,7 +68,7 @@ def test_freeze_guards():
         tasks = morph_tasks()
         mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
         mle.fit(SENTS_MORPH)
-        PieThunder(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=True,
+        PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=True,
                    model_config=dict(MODEL_CFG), task_scheduler_config={}, optimizer_config={"name": "Adam"},
                    lr_scheduler_config={"name": "ReduceLROnPlateau"}, freeze_encoder=True)
 
@@ -114,7 +114,7 @@ def test_inputs_from_and_frozen_pos_head():
              Task(name="Case", level="token", decoder="linear", inputs_from=("pos",))]
     mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
     mle.fit(SENTS_MORPH)
-    m = PieThunder(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
+    m = PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
                    model_config=dict(MODEL_CFG),
                    task_scheduler_config={"monitor": "loss", "factor": 1.0, "patience": 1000, "threshold": 0.0, "min_weight": 1.0},
                    optimizer_config={"name": "Adam", "lr": 1e-2},
@@ -135,7 +135,7 @@ def test_with_embedding_dims_and_no_input_dropout_when_frozen():
     tasks = [Task(name="Case", level="token", decoder="linear", with_embedding=True)]
     mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
     mle.fit(SENTS_MORPH)
-    m = PieThunder(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
+    m = PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
                    model_config=dict(MODEL_CFG),
                    task_scheduler_config={"monitor": "loss", "factor": 1.0, "patience": 1000, "threshold": 0.0, "min_weight": 1.0},
                    optimizer_config={"name": "Adam", "lr": 1e-2},
@@ -179,12 +179,12 @@ def test_transfer_carries_candidate_feature_projections():
 
 
 def test_pack_annotator_merges_single_task_networks(tmp_path):
-    from piethunder.hub import export_model, update_manifest, from_pretrained_pack
+    from papie.hub import export_model, update_manifest, from_pretrained_pack
     for name in ("pos", "Case"):
         tasks = [Task(name=name, level="token", decoder="linear")]
         mle = MultiLabelEncoder(tasks=tasks, word_min_freq=1, char_min_freq=1)
         mle.fit([(["cano", "arma", "viri"], {name: ["A", "B", "A"]})])
-        m = PieThunder(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
+        m = PaPie(multilabelencoder=mle, tasks_dict={t.name: t for t in tasks}, include_lm=False,
                        model_config=dict(MODEL_CFG),
                        task_scheduler_config={"monitor": "loss", "factor": 1.0, "patience": 1000, "threshold": 0.0, "min_weight": 1.0},
                        optimizer_config={"name": "Adam", "lr": 1e-2},

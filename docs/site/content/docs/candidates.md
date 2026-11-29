@@ -22,8 +22,8 @@ Both linear layers start at **zero**, so at step 0 the network is exactly the ba
 **What it cannot do (yet).** Candidates are encoded as *features*, not as strings the decoder can emit. The copy mechanism still points at the word's own characters, so a candidate lemma cannot be copied in; the hashed lemma bag is only a fuzzy hint of which lemmas are plausible. Stronger designs — candidate strings as an extra copy source, or appended to the T5 prompt — are not implemented.
 
 ```bash
-python -m piethunder.cli fit -c config.yaml -c candidates.yaml     # candidates.yaml: the `model.candidates` block below
-python -m piethunder.lexicon.precompute -c … -c … --split dev    # caches + oracle
+python -m papie.cli fit -c config.yaml -c candidates.yaml     # candidates.yaml: the `model.candidates` block below
+python -m papie.lexicon.precompute -c … -c … --split dev    # caches + oracle
 ```
 
 `model.candidates` is top-level so that layering yaml files does not overwrite `model_config`. A dictionary built from the training set leaks the gold reading (mitigations: `min_count`, dropout, another corpus).
@@ -133,7 +133,7 @@ model:
 1. `pip install ikelos`, and make `greek_ikelos.py` importable (for example run from its folder, or `PYTHONPATH=.`).
 2. Build the cache: the function runs once on every distinct form of the train, dev and test files (123 286 forms; about 15 to 20 minutes on one thread, because Ikelos handles about 129 forms per second). Training then reads the cache and never calls Ikelos.
    ```bash
-   python -m piethunder.lexicon.precompute -c config.yaml -c candidates.yaml --split dev
+   python -m papie.lexicon.precompute -c config.yaml -c candidates.yaml --split dev
    ```
 3. Get the vocabulary from the cache. The label is the second item of each candidate:
    ```python
@@ -142,7 +142,7 @@ model:
    print(sorted({c[1] for cands in cache.values() for c in cands if c[1]}))
    ```
    Paste the list under `pos_vocab`. It is written into the config explicitly so that an exported model carries it and needs no cache at inference.
-4. Train as usual: `python -m piethunder.cli fit -c config.yaml -c candidates.yaml`.
+4. Train as usual: `python -m papie.cli fit -c config.yaml -c candidates.yaml`.
 
 On the dev set, the gold lemma is among Ikelos' candidates for 87.3 % of the tokens (96.6 % of the forms it knows), with about 1.3 candidates per form.
 

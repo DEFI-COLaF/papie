@@ -6,7 +6,7 @@ One class per `decoder:` value; `AdvancedAttentionalDecoder` subclasses `Attenti
 
 *Generated from the source by `tools/make_api.py`; do not edit by hand.*
 
-## `piethunder.layers.decoders.attentional`
+## `papie.layers.decoders.attentional`
 
 <pre class="doc">Ported from pie.models.decoder.AttentionalDecoder:
 https://github.com/emanjavacas/pie/blob/master/pie/models/decoder.py
@@ -16,7 +16,7 @@ names (<code>nll_weight</code> buffer, <code>embs</code>, <code>rnn</code>, <cod
 identical to PaPie so converted <code>state_dict</code> keys line up. The greedy
 <code>predict_max</code> inference path is ported verbatim (it already keeps per-step
 results on-device and stringifies once); <code>predict_beam</code> is not ported (no
-Beam search in pie-thunder yet).</pre>
+Beam search in papie yet).</pre>
 
 ### class `AttentionalDecoder` (nn.Module)
 
@@ -88,7 +88,7 @@ predict_beam(self, *args, **kwargs)
 ```
 
 
-## `piethunder.layers.decoders.advanced_attentional`
+## `papie.layers.decoders.advanced_attentional`
 
 <pre class="doc"><code>AdvancedAttentionalDecoder</code> -- a drop-in upgrade of <code>AttentionalDecoder</code>.
 
@@ -124,7 +124,7 @@ update_curriculum(self, progress)
 ```
 
 <pre class="doc">Ramp scheduled-sampling ε from <code>ss_start</code> to <code>ss_end</code> by training
-<code>progress</code> in [0, 1]. Called from <code>PieThunder.on_train_epoch_start</code>.</pre>
+<code>progress</code> in [0, 1]. Called from <code>PaPie.on_train_epoch_start</code>.</pre>
 
 
 #### `AdvancedAttentionalDecoder.forward`
@@ -152,7 +152,7 @@ the copy mixture. Decodes up to <code>max_seq_len</code> steps (stops early once
 words have emitted &lt;eos&gt;); returns <code>(hyps, scores)</code> like the parent.</pre>
 
 
-## `piethunder.layers.decoders.levenshtein`
+## `papie.layers.decoders.levenshtein`
 
 <pre class="doc">Fully-parallel Levenshtein (edit-based) non-autoregressive lemma decoder.
 
@@ -229,7 +229,7 @@ Returns <code>(hyps, scores)</code> matching the other char decoders (each hyp i
 a list of char tokens that <code>&#x27;&#x27;.join</code> rebuilds).</pre>
 
 
-## `piethunder.layers.decoders.masked`
+## `papie.layers.decoders.masked`
 
 <pre class="doc">Non-autoregressive, Mask-Predict-style char-level decoder for lemmatization.
 
@@ -331,7 +331,7 @@ update_curriculum(self, progress)
 ```
 
 <pre class="doc">Ramp training hyperparameters by <code>progress</code> in [0, 1] (epoch /
-(max_epochs-1)). Called from <code>PieThunder.on_train_epoch_start</code>.
+(max_epochs-1)). Called from <code>PaPie.on_train_epoch_start</code>.
 
 - <code>full_mask_probability</code>: <code>full_mask_start</code> -&gt; <code>full_mask_probability</code>
   (low -&gt; high), so early epochs lean on easy partial denoising and
@@ -407,7 +407,7 @@ predict_beam(self, *args, **kwargs)
 ```
 
 
-## `piethunder.layers.decoders.linear`
+## `papie.layers.decoders.linear`
 
 <pre class="doc">Largely taken from pie.models.decoder.LinearDecoder: https://github.com/emanjavacas/pie/blob/master/pie/models/decoder.py</pre>
 
@@ -473,19 +473,19 @@ enc_outs : torch.tensor(seq_len x batch x hidden_size): output logits of the pre
 lengths: torch.tensor(batch,): length of each sequence of the batch (to ignore padding)</pre>
 
 
-## `piethunder.layers.decoders.t5`
+## `papie.layers.decoders.t5`
 
 <pre class="doc">T5 (transformer) lemma decoder: a small HuggingFace <code>T5Stack</code> decoder that
 cross-attends over the source encoder states (soter prompt states or byte states).
 
 Interface-compatible with <code>AttentionalDecoder</code> (<code>forward</code> / <code>loss</code> / <code>predict_max</code>,
 teacher-forced logits drop &lt;bos&gt;), so it subclasses it: every
-<code>isinstance(.., AttentionalDecoder)</code> branch of <code>PIEModel</code> / <code>PieThunder</code> covers it
+<code>isinstance(.., AttentionalDecoder)</code> branch of <code>PIEModel</code> / <code>PaPie</code> covers it
 with no extra wiring. The RNN/attention parts of the parent are NOT built.
 
 The target vocabulary is the task&#x27;s own <code>LabelEncoder</code> vocabulary. With a byte-encoded
 lemma target that table is fixed (reserved symbols + 256 bytes), so a decoder pretrained by
-infilling (see <code>piethunder.pretrain.distill</code>) transfers to any lemma task whose reserved
+infilling (see <code>papie.pretrain.distill</code>) transfers to any lemma task whose reserved
 symbols match; <code>load_pretrained</code> checks that.</pre>
 
 ### class `T5LemmaDecoder` (AttentionalDecoder)
