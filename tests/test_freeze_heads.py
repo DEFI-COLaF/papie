@@ -250,3 +250,13 @@ def test_combine_models_and_disable_heads(tmp_path):
     assert r.tasks == ["pos", "Case"]
     r.disable("pos")
     assert [list(w) for w in r.annotate(sents)[0]] == [["token", "Case"]] * 2
+
+
+def test_combination_with_worker_processes_matches_single_process(tmp_path):
+    from papie.hub import combine
+    _export_single(tmp_path, "a", "pos", ["A", "B", "A"])
+    _export_single(tmp_path, "c", "Case", ["N", "A", "N"])
+    t = combine({"a": (str(tmp_path), "a"), "c": (str(tmp_path), "c")})
+    t.disable("pos")
+    sents = [["cano", "arma", "viri"]] * 6
+    assert t.annotate(sents, workers=2) == t.annotate(sents)
