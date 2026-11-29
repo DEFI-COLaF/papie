@@ -3,9 +3,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/site/**", "piethunder/**", ".github/workflows/docs.yml"]
+    paths: ["docs/site/**", "papie/**", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/site/**", "piethunder/**", ".github/workflows/docs.yml"]
+    paths: ["docs/site/**", "papie/**", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
