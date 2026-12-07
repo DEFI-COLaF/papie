@@ -22,10 +22,10 @@ dependencies = [
 ]
 requires-python = ">=3.11"
 authors = [
-  {name = "Oriane Nédey", email = "oriane.nedey@inria.fr"},
+  {name = "Thibault Clérice", email = "thibault.clerice@inria.fr"},
 ]
 maintainers = [
-  {name = "Oriane Nédey", email = "oriane.nedey@inria.fr"}
+  {name = "Thibault Clérice", email = "thibault.clerice@inria.fr"},
 ]
 description = "Lemmatization and tagging for historical languages, adapted from PIE / PaPie to PyTorch Lightning"
 readme = "README.md"
