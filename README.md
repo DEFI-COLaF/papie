@@ -5,7 +5,7 @@
 [![documentation](https://img.shields.io/badge/documentation-online-blue)](https://defi-colaf.github.io/papie/)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 
-A PyTorch-Lightning library for **lemmatization and tagging** (POS, morphology) of historical languages, the next major version of [PaPie](https://github.com/OrianeN/PaPie) (0.x), itself a fork of [Pie](https://github.com/emanjavacas/pie), rewritten on PyTorch-Lightning (`pip install papie`, `import papie`, command `papie`). Models trained with PaPie 0.x are converted with `python -m papie.scripts.convert_papie`. Nothing in it is tied to a language.
+A PyTorch-Lightning powered library for **lemmatization and tagging** (POS, morphology) of historical languages, based on the original work of [Pie](https://github.com/emanjavacas/pie), rewritten on PyTorch-Lightning (`pip install papie`, `import papie`, command `papie`). Models trained with PaPie 0.x are converted with `python -m papie.scripts.convert_papie`. Nothing in it is tied to a language.
 
 **Documentation: <https://defi-colaf.github.io/papie/>** — architecture, every option, the API reference, benchmarks and how to publish models.
 
@@ -30,7 +30,7 @@ If you use papie, please cite (GitHub's "Cite this repository" button reads [`CI
 
 ```bibtex
 @software{nedey_papie,
-  author = {N{\'e}dey, Oriane and Bawden, Rachel and Sagot, Beno{\^i}t and Cl{\'e}rice, Thibault},
+  author = {Cl{\'e}rice, Thibault and N{\'e}dey, Oriane and Bawden, Rachel and Sagot, Beno{\^i}t},
   title  = {papie: lemmatization and tagging for historical languages},
   year   = {2026},
   note   = {Software}
