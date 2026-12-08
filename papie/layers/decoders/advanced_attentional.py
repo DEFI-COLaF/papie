@@ -97,6 +97,9 @@ class AdvancedAttentionalDecoder(AttentionalDecoder):
             return shape(self.h0_proj), shape(self.c0_proj)
         return shape(self.h0_proj)
 
+    def _init_hidden(self, enc_outs, src_lengths):
+        return self._source_hidden(enc_outs, src_lengths) if self.source_init else None
+
     @staticmethod
     def _index_hidden(hidden, idx):
         if isinstance(hidden, tuple):

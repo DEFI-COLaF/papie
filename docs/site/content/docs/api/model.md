@@ -134,7 +134,7 @@ exclude : list, parts to skip. Values: &quot;wemb&quot;, &quot;cemb&quot;, &quot
 ### class `PaPie` (L.LightningModule)
 
 ```python
-PaPie(self, multilabelencoder: MultiLabelEncoder, tasks_dict: dict[str, Task], include_lm: bool, model_config: dict, task_scheduler_config: dict, optimizer_config: dict, lr_scheduler_config: dict, sample_log_n: int=20, candidates: Optional[dict]=None, init_from: Optional[str]=None, init_from_mode: str='exact', init_from_exclude: Optional[list]=None)
+PaPie(self, multilabelencoder: MultiLabelEncoder, tasks_dict: dict[str, Task], include_lm: bool, model_config: dict, task_scheduler_config: dict, optimizer_config: dict, lr_scheduler_config: dict, sample_log_n: int=20, candidates: Optional[dict]=None, init_from: Optional[str]=None, init_from_mode: str='exact', init_from_exclude: Optional[list]=None, freeze_encoder: bool=False)
 ```
 
 
@@ -145,6 +145,13 @@ vocabulary must match; fresh optimizer and scheduler). Used by <code>fit-silver<
 <code>candidates</code> (top level on purpose, so a small yaml can be layered on any config
 with <code>-c</code>): external lemma/POS candidate features, see <code>papie.lexicon</code> and
 the &quot;Candidate features&quot; page of the documentation. <code>None</code> = off.</pre>
+
+
+#### `PaPie.train`
+
+```python
+train(self, mode: bool=True)
+```
 
 
 #### `PaPie.configure_callbacks`

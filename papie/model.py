@@ -504,8 +504,15 @@ class PIEModel(nn.Module):
                     # longest lemma the greedy decoder may write (symbols: bytes for byte-encoded lemmas, so a
                     # Greek letter costs 2); the task's max_lemma_len, 20 by default as before
                     extra["max_seq_len"] = int(self.tasks[task].get('max_lemma_len', 20) or 20)
-                hyps, prob = decoder.predict_max(
-                    cemb_outs, src_lengths, context=context, **extra)
+                beam = int(self.tasks[task].get('beam_size', 1) or 1)
+                if isinstance(decoder, AttentionalDecoder) and beam > 1:
+                    hyps, prob = decoder.predict_beam(
+                        cemb_outs, src_lengths, beam_size=beam, context=context,
+                        length_penalty=float(self.tasks[task].get('beam_length_penalty', 0.0) or 0.0),
+                        **extra)
+                else:
+                    hyps, prob = decoder.predict_max(
+                        cemb_outs, src_lengths, context=context, **extra)
                 # stringify() returns the list of char tokens; join into a string
                 hyps = [''.join(hyp) for hyp in hyps]
                 preds[task] = hyps

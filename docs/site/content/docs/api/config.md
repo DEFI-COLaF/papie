@@ -25,6 +25,8 @@ Every option of the YAML config that is not a Lightning/trainer setting.
 | `mask` | `bool` | `False` |
 | `encoding` | `Literal['char', 'byte']` | `'char'` |
 | `max_lemma_len` | `int` | `20` |
+| `beam_size` | `int` | `1` |
+| `beam_length_penalty` | `float` | `0.0` |
 | `mask_decoder_num_layers` | `int` | `2` |
 | `mask_decoder_num_heads` | `int` | `4` |
 | `mask_ratio` | `float` | `0.3` |
@@ -60,6 +62,11 @@ Every option of the YAML config that is not a Lightning/trainer setting.
 | `scheduled_sampling_start` | `float` | `0.0` |
 | `scheduled_sampling_end` | `Optional[float]` | `None` |
 | `scheduled_sampling_max_epochs` | `Optional[int]` | `None` |
+| `hidden_size` | `int` | `0` |
+| `head_dropout` | `float` | `0.0` |
+| `inputs_from` | `tuple` | `()` |
+| `with_embedding` | `bool` | `False` |
+| `frozen` | `bool` | `False` |
 
 ## `data:` (`PieDataModule`)
 
@@ -92,6 +99,7 @@ Every option of the YAML config that is not a Lightning/trainer setting.
 | `init_from` | `None` |
 | `init_from_mode` | `'exact'` |
 | `init_from_exclude` | `None` |
+| `freeze_encoder` | `False` |
 
 Fine-tuning options (`init_from*`): [Fine-tuning and transfer]({{< relref "../finetuning" >}}); `candidates`: [Candidate features]({{< relref "../candidates" >}}).
 

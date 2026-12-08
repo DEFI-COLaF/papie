@@ -84,8 +84,23 @@ context : tensor(batch x hidden_size), optional</pre>
 #### `AttentionalDecoder.predict_beam`
 
 ```python
-predict_beam(self, *args, **kwargs)
+predict_beam(self, enc_outs, lengths, beam_size=5, max_seq_len=20, bos=None, eos=None, context=None, source_ids=None, length_penalty=0.0)
 ```
+
+<pre class="doc">Beam search. Keeps the <code>beam_size</code> best partial lemmas of every word
+(ranked by summed log-prob), expanding all words and beams as one batch.
+
+A finished beam (it emitted &lt;eos&gt;) stays in the beam with a frozen score
+(it can only &quot;continue&quot; with &lt;eos&gt; at cost 0), so finished and unfinished
+hypotheses compete directly. <code>length_penalty</code> = alpha divides the final
+score by <code>len ** alpha</code> (0 = raw log-prob, the exact joint probability).
+With alpha = 0 the search stops as soon as every word&#x27;s best beam is
+finished: scores only decrease, so no unfinished beam can overtake it.
+
+<code>beam_size=1</code> returns the same lemmas as <code>predict_max</code>. Returns
+<code>(hyps, scores)</code> like it (score = log-prob per generated char, &lt;eos&gt; step
+included, as in <code>AdvancedAttentionalDecoder.predict_max</code>; the plain
+<code>predict_max</code> leaves that step out of its score).</pre>
 
 
 ## `papie.layers.decoders.advanced_attentional`
@@ -144,12 +159,16 @@ loss(self, logits, targets)
 #### `AdvancedAttentionalDecoder.predict_max`
 
 ```python
-predict_max(self, enc_outs, lengths, max_seq_len=20, bos=None, eos=None, context=None, source_ids=None)
+predict_max(self, enc_outs, lengths, max_seq_len=20, bos=None, eos=None, context=None, source_ids=None, prune=True)
 ```
 
 <pre class="doc">Greedy decode, seeded with the source-conditioned hidden state and using
-the copy mixture. Decodes up to <code>max_seq_len</code> steps (stops early once all
-words have emitted &lt;eos&gt;); returns <code>(hyps, scores)</code> like the parent.</pre>
+the copy mixture; returns <code>(hyps, scores)</code> like the parent.
+
+With <code>prune</code> (default) words that emitted &lt;eos&gt; leave the batch, and the
+source states are trimmed to the longest remaining word, so later steps get
+cheaper: the output is identical to <code>prune=False</code> (which keeps every word
+until all are done, the previous behaviour).</pre>
 
 
 ## `papie.layers.decoders.levenshtein`
@@ -414,7 +433,7 @@ predict_beam(self, *args, **kwargs)
 ### class `LinearDecoder` (nn.Module)
 
 ```python
-LinearDecoder(self, label_encoder, in_features, loss_ignore_index=None)
+LinearDecoder(self, label_encoder, in_features, loss_ignore_index=None, hidden_size=0, dropout=0.0)
 ```
 
 <pre class="doc">Simple Linear Decoder that outputs a probability distribution
@@ -423,7 +442,11 @@ over the vocabulary
 Parameters
 ===========
 label_encoder : LabelEncoder
-in_features : int, input dimension</pre>
+in_features : int, input dimension
+hidden_size : int, if &gt;0 a hidden layer (Linear -&gt; GELU -&gt; Dropout) precedes the
+    output projection (a 2-layer head). The output layer stays <code>self.decoder</code> so
+    label-wise weight transfer keeps working.
+dropout : float, dropout inside the hidden layer</pre>
 
 
 #### `LinearDecoder.forward`

@@ -33,6 +33,11 @@ class Task:
     # (symbols, so BYTES with encoding='byte': a Greek letter costs 2, and 1.6 % of Greek lemmas exceed 20 bytes);
     # a lemma that needs more is cut, which silently lowers accuracy. Exported in config.json; Annotator.set_max_lemma_len overrides.
     max_lemma_len: int = 20
+    # attentional decoders: beam width at inference. DEFAULT 1 = greedy `predict_max`; beam search is strictly opt-in
+    # (`beam_size: K` > 1). And the length-normalisation exponent
+    # of the final ranking (score / len**alpha; 0 = raw log-prob). Only affects prediction, not training.
+    beam_size: int = 1
+    beam_length_penalty: float = 0.0
     mask_decoder_num_layers: int = 2
     mask_decoder_num_heads: int = 4
     mask_ratio: float = 0.3

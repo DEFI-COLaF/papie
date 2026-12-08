@@ -213,7 +213,8 @@ class AttentionalDecoder(nn.Module):
             #   inp, context, lengths are all Tensor(batch_size x ....)
             #   so we filter them at the first dimension
             inp = inp[keep]
-            context = context[keep]
+            if context is not None:
+                context = context[keep]
             lengths = lengths[keep]
 
             # However, hidden is 3D (Tensor(1 x batch_size x _)
@@ -238,6 +239,108 @@ class AttentionalDecoder(nn.Module):
 
         return hyps, final_scores
 
-    def predict_beam(self, *args, **kwargs):
-        raise NotImplementedError(
-            "Beam search is not ported to papie; use predict_max (greedy).")
+    # -- single autoregressive step + beam search ------------------------------
+
+    def _init_hidden(self, enc_outs, src_lengths):
+        """Initial RNN state for free-running decoding (``None`` = zeros). Subclasses
+        override it (e.g. source-conditioned init)."""
+        return None
+
+    def _step(self, inp, hidden, enc_outs, src_lengths, context, source_ids=None):
+        """One decode step -> ``(log_probs (batch x vocab), hidden, weights)``.
+        Same signature as ``AdvancedAttentionalDecoder._step`` (which overrides it
+        with the copy mixture), so ``predict_beam`` serves both."""
+        emb = self.embs(inp)
+        if self.context_dim > 0:
+            if context is None:
+                raise ValueError("Contextual Decoder needs `context`")
+            emb = torch.cat([emb, context], dim=1)
+        dec_out, hidden = self.rnn(emb.unsqueeze(0), hidden)
+        attn_out, weights = self.attn(dec_out, enc_outs, src_lengths)
+        out = F.log_softmax(self.proj(attn_out).squeeze(0), dim=-1)
+        return out, hidden, weights
+
+    @staticmethod
+    def _reorder_hidden(hidden, flat_idx):
+        if hidden is None:
+            return None
+        if isinstance(hidden, tuple):  # LSTM
+            return tuple(h.index_select(1, flat_idx) for h in hidden)
+        return hidden.index_select(1, flat_idx)
+
+    @torch.no_grad()
+    def predict_beam(self, enc_outs, lengths, beam_size=5, max_seq_len=20,
+                     bos=None, eos=None, context=None, source_ids=None,
+                     length_penalty=0.0):
+        """
+        Beam search. Keeps the ``beam_size`` best partial lemmas of every word
+        (ranked by summed log-prob), expanding all words and beams as one batch.
+
+        A finished beam (it emitted <eos>) stays in the beam with a frozen score
+        (it can only "continue" with <eos> at cost 0), so finished and unfinished
+        hypotheses compete directly. ``length_penalty`` = alpha divides the final
+        score by ``len ** alpha`` (0 = raw log-prob, the exact joint probability).
+        With alpha = 0 the search stops as soon as every word's best beam is
+        finished: scores only decrease, so no unfinished beam can overtake it.
+
+        ``beam_size=1`` returns the same lemmas as ``predict_max``. Returns
+        ``(hyps, scores)`` like it (score = log-prob per generated char, <eos> step
+        included, as in ``AdvancedAttentionalDecoder.predict_max``; the plain
+        ``predict_max`` leaves that step out of its score).
+        """
+        eos = eos or self.label_encoder.get_eos()
+        bos = bos or self.label_encoder.get_bos()
+        K = int(beam_size)
+        _, B, _ = enc_outs.shape
+        device = enc_outs.device
+        V = len(self.label_encoder)
+        if not 1 <= K <= V:
+            raise ValueError(f"beam_size must be in [1, {V}], got {K}")
+
+        hidden = self._init_hidden(enc_outs, lengths)
+        # every word becomes K consecutive rows (row = word * K + beam)
+        enc_outs = enc_outs.repeat_interleave(K, dim=1)
+        lengths = lengths.repeat_interleave(K, dim=0)
+        if context is not None:
+            context = context.repeat_interleave(K, dim=0)
+        if source_ids is not None:
+            source_ids = source_ids.repeat_interleave(K, dim=1)
+        if hidden is not None:
+            rows = torch.arange(B, device=device).repeat_interleave(K)
+            hidden = self._reorder_hidden(hidden, rows)
+
+        inp = torch.full((B * K,), bos, dtype=torch.int64, device=device)
+        scores = torch.zeros(B, K, dtype=torch.float32, device=device)
+        scores[:, 1:] = -float('inf')  # one live beam at start, else K identical copies
+        done = torch.zeros(B, K, dtype=torch.bool, device=device)
+        hist = torch.empty(B, K, 0, dtype=torch.int64, device=device)
+        word_base = (torch.arange(B, device=device) * K).unsqueeze(1)  # (B, 1)
+        frozen = torch.full((V,), -float('inf'), device=device)
+        frozen[eos] = 0.
+
+        for t in range(max_seq_len):
+            lp, hidden, _ = self._step(inp, hidden, enc_outs, lengths, context, source_ids)
+            lp = lp.float().view(B, K, V)
+            lp = torch.where(done.unsqueeze(-1), frozen, lp)
+            scores, idx = (scores.unsqueeze(-1) + lp).view(B, K * V).topk(K, dim=1)
+            prev, tok = idx // V, idx % V                          # parent beam, new symbol
+            hist = torch.cat(
+                [hist.gather(1, prev.unsqueeze(-1).expand(-1, -1, t)), tok.unsqueeze(-1)], dim=2)
+            done = done.gather(1, prev) | (tok == eos)
+            hidden = self._reorder_hidden(hidden, (prev + word_base).reshape(-1))
+            inp = tok.reshape(-1)
+            if bool(done.all()) or (length_penalty == 0 and bool(done[:, 0].all())):
+                break
+
+        # length of each hypothesis = symbols up to and including the first <eos>
+        is_eos = hist == eos
+        first_eos = torch.where(is_eos.any(2), is_eos.float().argmax(2) + 1,
+                                torch.full_like(hist[..., 0], hist.size(2)))
+        final = scores / first_eos.clamp(min=1).float().pow(length_penalty) \
+            if length_penalty else scores
+        best = final.argmax(1)
+        rng = torch.arange(B, device=device)
+        best_hist = hist[rng, best].tolist()
+        best_scores = scores[rng, best].double().tolist()
+        hyps = [self.label_encoder.stringify(h) for h in best_hist]
+        return hyps, [s / (len(h) + TINY) for s, h in zip(best_scores, hyps)]
