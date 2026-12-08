@@ -164,7 +164,8 @@ def test_ikelos_source_from_config_and_export_rules(monkeypatch):
     src = build_source({"name": "ikelos", "tag_map": TAGS, "cache_path": None})
     assert src.pos_tags() and src.candidates("x") == []
     pub = hub.public_candidates({"sources": [{"name": "ikelos", "tag_map": TAGS, "cache_path": "runs/c.json"}]})
-    assert "cache_path" not in pub["sources"][0] and hub.PACKAGES["ikelos"] == "ikelos"
+    assert "cache_path" not in pub["sources"][0] and hub.PACKAGES["ikelos"].startswith("ikelos @ git+https://github.com/jmyerston/ikelos@")
+    assert hub.pip_line([hub.PACKAGES["ikelos"], "pycollatinus"]).startswith("pip install 'ikelos @ git+")   # quoted: it has spaces
 
 
 def test_ikelos_native_labels_without_a_tag_map(monkeypatch):
