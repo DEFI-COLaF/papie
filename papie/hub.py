@@ -29,7 +29,14 @@ FORMAT_VERSION = 1
 WEIGHTS, CONFIG, LABELS, CARD = "model.safetensors", "config.json", "label_encoder.json", "README.md"
 MANIFEST = "papie.json"
 LEGACY_MANIFEST = "pie_thunder.json"   # name used before the project became papie: still read, never written
-PACKAGES = {"collatinus": "pycollatinus", "ikelos": "ikelos"}   # pip package each exportable candidate source needs
+# Ikelos is not on PyPI: the features depend on its exact output, so the install line pins the commit the models were trained with
+PACKAGES = {"collatinus": "pycollatinus",
+            "ikelos": "ikelos @ git+https://github.com/jmyerston/ikelos@d0f98292840e7eb827626b4961672ced51e7fcf3"}
+
+
+def pip_line(requires):
+    """``pip install ...`` for requirement strings; the ones with a space (``name @ url``) are quoted."""
+    return "pip install " + " ".join(f"'{r}'" if " " in r else r for r in sorted(set(requires)))   # pip package each exportable candidate source needs
 # PIEEmbedding re-registers the char/word embeddings under these prefixes (duplicate tensors, not saved);
 # its other children (e.g. the candidate-feature layers) are NOT aliases and are kept.
 ALIAS_PREFIXES = ("model.embedding.cemb_rnn.", "model.embedding.wemb.")
@@ -134,7 +141,7 @@ def render_card(config, mle, n_params, *, license, description, metrics, dataset
             lines += ["", f"**`{n}` tagset ({len(tags)}):** " + ", ".join(f"`{x}`" for x in tags[:80]) + (" …" if len(tags) > 80 else "")]
     mc = config["model_config"]
     if config.get("requires"):
-        lines += ["", f"**Requires:** `pip install {' '.join(sorted(set(config['requires'])))}` (candidate features are computed at inference time).", ""]
+        lines += ["", f"**Requires:** `{pip_line(config['requires'])}` (candidate features are computed at inference time).", ""]
     lines += ["", "## Model", "",
               f"{n_params / 1e6:.1f} M parameters; character encoder `{mc.get('cemb_dim')}` × {mc.get('cemb_layers')} layers"
               f" ({mc.get('rnn_cell', 'GRU')}), sentence encoder {mc.get('sent_hidden_size')} × {mc.get('sent_layers')}."]
@@ -422,8 +429,8 @@ def load_model(path, device="cpu") -> Annotator:
                            model_config=config["model_config"], task_scheduler_config={}, optimizer_config={},
                            lr_scheduler_config={}, candidates=config.get("candidates"))
     except ImportError as e:
-        need = " ".join(sorted(set(config.get("requires") or []))) or "the missing package"
-        raise ImportError(f"{p} needs an extra dependency: pip install {need} ({e})") from e
+        need = pip_line(config["requires"]) if config.get("requires") else "pip install the missing package"
+        raise ImportError(f"{p} needs an extra dependency: {need} ({e})") from e
     state = load_file(str(p / WEIGHTS))
     missing, unexpected = model.load_state_dict(state, strict=False)
     real_missing = [k for k in missing if not k.startswith(ALIAS_PREFIXES)]
