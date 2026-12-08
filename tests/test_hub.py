@@ -246,3 +246,46 @@ def test_parallel_workers_give_the_same_annotations(tmp_path):
     assert tagger.annotate(sents[:1], workers=4) == ref[:1]                 # fewer sentences than workers
     with pytest.raises(ValueError, match="exported model"):
         hub.Annotator(tiny_model()).annotate(sents, workers=2)
+
+
+def test_max_lemma_len_bounds_the_decoder_and_survives_export(tmp_path):
+    from papie.hub import export_model, from_pretrained
+    model = tiny_model()                            # untrained: it never emits <eos>, so it runs to the limit
+    model.tasks["lemma"].max_lemma_len = 7
+    export_model(model, tmp_path / "m", name="m")
+    t = from_pretrained(str(tmp_path / "m"))
+    assert t._max_lemma_len() == 7
+    assert all(len(w["lemma"]) <= 7 for w in t.annotate([["cano", "arma"]])[0])
+    t.set_max_lemma_len(30)
+    assert any(len(w["lemma"]) > 7 for w in t.annotate([["cano", "arma"]])[0])
+    assert from_pretrained(str(tmp_path / "m"), max_lemma_len=3)._max_lemma_len() == 3
+
+
+def test_lexicon_restricts_lemmas_and_pos(tmp_path):
+    from papie.hub import from_pretrained
+    model = tiny_model()
+    from papie.hub import export_model
+    export_model(model, tmp_path / "m", name="m")
+    t = from_pretrained(str(tmp_path / "m"))
+    sents = [["cano", "arma", "viri"], ["zzz"]]
+    free = t.annotate(sents)
+    A, B = [l for l in t.model.model.label_encoder.tasks["pos"].table if not l.startswith("<")][:2]
+    lex = {"cano": [("canto", A), "cano"], "arma": [("armum", B)], "viri": ["vir", "virus", "viri"]}
+    t.set_lexicon(lex)
+    out = t.annotate(sents)
+    assert out[0][0]["lemma"] in ("canto", "cano") and out[0][1]["lemma"] == "armum"
+    assert out[0][2]["lemma"] in lex["viri"]
+    assert out[1][0] == free[1][0]                                  # unknown word: the model's free output, POS included
+    assert all(w["pos"] for s in out for w in s)                    # POS at all times
+    # POS restricted to the lexicon's tags for the chosen lemma
+    t.set_lexicon({"cano": [("canto", B)], "arma": [("armum", A)]})
+    o = t.annotate(sents)
+    assert o[0][0]["pos"] == B and o[0][1]["pos"] == A
+    # a function, 'unknown="form"', and switching it off
+    t.set_lexicon(lambda f: [(f.upper(), A)] if f == "cano" else [], unknown="form")
+    o = t.annotate(sents)
+    assert o[0][0]["lemma"] == "CANO" and o[0][1]["lemma"] == "arma" and o[1][0]["lemma"] == "zzz"
+    t.clear_lexicon()
+    assert t.annotate(sents) == free
+    with pytest.raises(ValueError):
+        t.set_lexicon({"cano": ["x"]}).annotate(sents * 3, workers=2)

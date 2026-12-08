@@ -205,6 +205,9 @@ def annotate(argv=None):
     ap.add_argument("--variant", default=None, help="variant of a multi-variant repository (default: its default)")
     ap.add_argument("--tasks", nargs="+", default=None, help="--model only: keep only these heads")
     ap.add_argument("--disable", nargs="+", default=None, help="--model only: switch these heads off")
+    ap.add_argument("--max-lemma-len", type=int, default=None, help="--model only: longest lemma the decoder may write, in symbols (bytes for byte models)")
+    ap.add_argument("--lexicon", default=None, help="--model only: 'module:function' form -> readings (lemma or (lemma, pos)); lemmas are restricted to its readings")
+    ap.add_argument("--unknown", choices=["model", "form"], default="model", help="with --lexicon: lemma of a form the lexicon does not know")
     ap.add_argument("--input", required=True, help="raw text or a TSV with tokens in column 0")
     ap.add_argument("--output", required=True)
     ap.add_argument("--max-sent-len", type=int, default=35, help="longer sentences are split")
@@ -219,7 +222,8 @@ def annotate(argv=None):
     if a.model:                       # exported / Hub model: no config needed
         from papie.hub import from_pretrained
         tagger = from_pretrained(a.model, variant=a.variant, revision=a.revision, device=a.device,
-                                 tasks=a.tasks, disable=a.disable)
+                                 tasks=a.tasks, disable=a.disable,
+                                 max_lemma_len=a.max_lemma_len, lexicon=a.lexicon, unknown=a.unknown)
         sents = [s[i:i + a.max_sent_len] for s in read_raw(a.input) for i in range(0, len(s), a.max_sent_len)]
         if a.quantize:
             tagger.quantize()

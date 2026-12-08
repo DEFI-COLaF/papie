@@ -254,6 +254,7 @@ class Annotator:
         self.quantized = False
         self.all_tasks = [t for t in model.tasks if t != "lm"]
         self.tasks = list(self.all_tasks)           # the heads that run and appear in the output
+        self.lexicon = None                         # see set_lexicon
 
     def only(self, *tasks):
         """Keep only these heads (a head that is not run costs nothing; one that feeds another via ``inputs_from`` is
@@ -261,6 +262,33 @@ class Annotator:
         _check_tasks(tasks, self.all_tasks, self.variant or "model")
         self.tasks = [t for t in self.all_tasks if t in tasks]
         return self
+
+    def set_max_lemma_len(self, n):
+        """Longest lemma the greedy decoder may write, in symbols (bytes for byte-encoded lemmas: a Greek letter is 2).
+        The exported value is used by default; raise it when long lemmas come out cut."""
+        for t in self.all_tasks:
+            if self.model.tasks[t].level == "char":
+                self.model.tasks[t].max_lemma_len = int(n)
+        return self
+
+    def set_lexicon(self, lexicon, unknown="model", max_candidates=8, pos_task="pos"):
+        """Restrict the lemmas to those of an external lexicon / analyzer (see ``papie.lexicon.restrict``).
+
+        ``lexicon``: a function ``form -> readings`` (a reading is a lemma or a ``(lemma, pos)`` pair), a
+        ``{form: readings}`` dict or ``"module:function"``. A token the lexicon knows gets one of its lemmas (the model's
+        own if the lexicon has it, else the candidate the model scores highest); its POS is still predicted by the model,
+        restricted to the lexicon's POS for that lemma when it gives some. Other tokens keep the model's lemma
+        (``unknown="model"``) or get their form (``"form"``). Returns ``self``; ``clear_lexicon()`` undoes it."""
+        from papie.lexicon.restrict import LexiconRestriction
+        self.lexicon = LexiconRestriction(lexicon, unknown=unknown, max_candidates=max_candidates, pos_task=pos_task)
+        return self
+
+    def clear_lexicon(self):
+        self.lexicon = None
+        return self
+
+    def _max_lemma_len(self):
+        return next((self.model.tasks[t].max_lemma_len for t in self.all_tasks if self.model.tasks[t].level == "char"), None)
 
     def disable(self, *tasks):
         """Switch these heads off (they are neither run nor returned). Returns ``self``; ``enable_all()`` undoes it."""
@@ -299,6 +327,8 @@ class Annotator:
         the model: these models are small, so this scales far better than giving one process many threads. The result is
         the same as with ``workers=1`` in fp32; with INT8 a few tokens can differ (dynamic quantization scales each batch). Needs an annotator loaded with ``load_model`` / ``from_pretrained``."""
         if workers > 1 and len(sentences) > 1:
+            if self.lexicon is not None:
+                raise ValueError("a lexicon restriction is not supported with workers > 1 (the function cannot be sent to the processes)")
             return self._annotate_parallel(sentences, batch_size, workers, shard_size)
         chunks, owners = [], []
         for si, s in enumerate(sentences):
@@ -316,6 +346,8 @@ class Annotator:
             batch = self._batch([chunks[i] for i in ids])
             with torch.inference_mode():
                 preds = self.model.model.predict(batch, self.tasks, return_probs=False, use_lm=False)
+                if self.lexicon is not None:
+                    self.lexicon.apply(self, batch, preds, [chunks[i] for i in ids])
             offsets = [0]
             for i in ids:
                 offsets.append(offsets[-1] + len(chunks[i]))
@@ -345,7 +377,7 @@ class Annotator:
         shards = [order[i:i + shard_size] for i in range(0, len(order), shard_size)]
         result = [None] * len(sentences)
         with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), initializer=_worker_init,
-                                    initargs=(str(self.folder), self.quantized, list(self.tasks))) as pool:
+                                    initargs=(str(self.folder), self.quantized, list(self.tasks), self._max_lemma_len())) as pool:
             jobs = [([list(sentences[i]) for i in shard], batch_size) for shard in shards]
             for shard, rows in zip(shards, pool.map(_worker_run, *zip(*jobs))):
                 for i, row in zip(shard, rows):
@@ -356,11 +388,13 @@ class Annotator:
 _WORKER = None
 
 
-def _worker_init(folder, quantized, tasks=None):
+def _worker_init(folder, quantized, tasks=None, max_lemma_len=None):
     """Per-process setup: one thread, the model loaded once."""
     global _WORKER
     torch.set_num_threads(1)
     _WORKER = load_model(folder)
+    if max_lemma_len:
+        _WORKER.set_max_lemma_len(max_lemma_len)
     if tasks:
         _WORKER.only(*tasks)
     if quantized:
@@ -401,7 +435,8 @@ def load_model(path, device="cpu") -> Annotator:
 
 
 def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optional[str] = None, cache_dir=None,
-                    token=None, device="cpu", tasks=None, disable=None) -> Annotator:
+                    token=None, device="cpu", tasks=None, disable=None, max_lemma_len=None,
+                    lexicon=None, unknown="model") -> Annotator:
     """Load a model from a local folder or a Hugging Face repo id.
 
     A repository may hold several ``variants`` (see ``available_variants``); ``variant`` picks one, the default is used
@@ -409,6 +444,10 @@ def from_pretrained(repo_or_path, variant: Optional[str] = None, revision: Optio
     downloaded. ``tasks`` keeps only those heads, ``disable`` switches heads off (see ``Annotator.only`` /
     ``Annotator.disable``)."""
     tagger = _from_pretrained(repo_or_path, variant, revision, cache_dir, token, device)
+    if max_lemma_len:
+        tagger.set_max_lemma_len(max_lemma_len)
+    if lexicon is not None:
+        tagger.set_lexicon(lexicon, unknown=unknown)
     if tasks:
         tagger.only(*tasks)
     if disable:

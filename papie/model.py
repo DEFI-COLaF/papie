@@ -500,6 +500,10 @@ class PIEModel(nn.Module):
                         getattr(decoder, "use_copy", False) or \
                         isinstance(decoder, LevenshteinDecoder):
                     extra["source_ids"] = self._source_ids(task, char)
+                if isinstance(decoder, AttentionalDecoder):
+                    # longest lemma the greedy decoder may write (symbols: bytes for byte-encoded lemmas, so a
+                    # Greek letter costs 2); the task's max_lemma_len, 20 by default as before
+                    extra["max_seq_len"] = int(self.tasks[task].get('max_lemma_len', 20) or 20)
                 hyps, prob = decoder.predict_max(
                     cemb_outs, src_lengths, context=context, **extra)
                 # stringify() returns the list of char tokens; join into a string
@@ -975,7 +979,15 @@ class PaPie(L.LightningModule):
             le = self.multilabelencoder.tasks[t]
             gold = [lab for seq in batch["raw_tasks"][t] for lab in seq]
             gold = le.preprocess(gold)  # match the form the model is trained to emit
+            limit = int(self.tasks[t].get('max_lemma_len', 20) or 20)
+            byte = getattr(le, "encoding", "char") == "byte"
             for form, h, g in zip(forms, preds[t], gold):
+                if not getattr(self, "_warned_len", False) and isinstance(self.model.decoders[t], AttentionalDecoder) \
+                        and (len(g.encode("utf8")) if byte else len(g)) + 1 > limit:
+                    self._warned_len = True
+                    warnings.warn(f"task {t!r}: a gold lemma ({g!r}) needs more than max_lemma_len={limit} decoding steps, "
+                                  f"so the free-running decoder cuts it and the metric under-counts; raise "
+                                  f"`max_lemma_len` in the task (bytes for byte-encoded lemmas: Greek letters cost 2)")
                 self._char_total[t] += 1
                 self._char_correct[t] += int(h == g)
                 if len(self._char_samples[t]) < self.sample_log_n:

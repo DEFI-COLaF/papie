@@ -29,6 +29,9 @@ class Task:
     # bytes, fixed 256-symbol vocab, no <unk>). Only valid for level='char'.
     encoding: Literal["char", "byte"] = "char"
     # MaskedCharacterDecoder hyperparameters (only used when decoder="masked")
+    # masked decoder: number of output slots. Attentional decoders: the longest lemma the greedy decoder may write
+    # (symbols, so BYTES with encoding='byte': a Greek letter costs 2, and 1.6 % of Greek lemmas exceed 20 bytes);
+    # a lemma that needs more is cut, which silently lowers accuracy. Exported in config.json; Annotator.set_max_lemma_len overrides.
     max_lemma_len: int = 20
     mask_decoder_num_layers: int = 2
     mask_decoder_num_heads: int = 4
